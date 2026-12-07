@@ -1,0 +1,34 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "tls-gw"
+version = "0.1.0"
+description = "Python sync/async SDK with embedded Rust BoringSSL + HTTP/2 TLS fingerprint gateway"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "httpx>=0.27.0",
+]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+]
+
+[project.urls]
+Homepage = "https://github.com/a2894072263-sys/tls-gateway"
+Repository = "https://github.com/a2894072263-sys/tls-gateway"
+
+[tool.maturin]
+bindings = "bin"
+manifest-path = "Cargo.toml"
+python-source = "python_sdk"
+module-name = "tls_gw"
+strip = true
+exclude = ["**/__pycache__/**", "**/*.pyc", "**/.DS_Store"]

@@ -1,0 +1,649 @@
+# TLS / HTTP2 指纹库（共 52 套：46 套真实浏览器/移动端预设 + 1 套加权随机 + 5 套深度魔改私有模板）
+# 修改本文件后无需重编 Rust，直接热重载生效：
+#   curl -s -X POST http://127.0.0.1:18080/v1/profiles/reload
+#
+# 说明：
+#   - kind = "preset" 的 Chrome 110+ / Edge / Opera 内部已默认开启 TLS 扩展顺序随机化（permute_extensions = true）
+#   - kind = "custom" 在 [profiles.<名称>.tls] 下显式配置 permute_extensions = true / false
+
+# ==============================================================================
+# 1. 桌面端 Chrome 系列（11 套：macOS / Windows / Linux）
+# ==============================================================================
+
+[profiles.chrome_149_macos]
+kind = "preset"
+preset_profile = "chrome_149"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_149_windows]
+kind = "preset"
+preset_profile = "chrome_149"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_149_linux]
+kind = "preset"
+preset_profile = "chrome_149"
+preset_platform = "linux"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_148_macos]
+kind = "preset"
+preset_profile = "chrome_148"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_148_windows]
+kind = "preset"
+preset_profile = "chrome_148"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_147_windows]
+kind = "preset"
+preset_profile = "chrome_147"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_146_macos]
+kind = "preset"
+preset_profile = "chrome_146"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_145_windows]
+kind = "preset"
+preset_profile = "chrome_145"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_144_macos]
+kind = "preset"
+preset_profile = "chrome_144"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_140_windows]
+kind = "preset"
+preset_profile = "chrome_140"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_136_macos]
+kind = "preset"
+preset_profile = "chrome_136"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+# ==============================================================================
+# 2. 移动端 Chrome Android 系列（3 套）
+# ==============================================================================
+
+[profiles.chrome_149_android]
+kind = "preset"
+preset_profile = "chrome_149"
+preset_platform = "android"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_148_android]
+kind = "preset"
+preset_profile = "chrome_148"
+preset_platform = "android"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.chrome_145_android]
+kind = "preset"
+preset_profile = "chrome_145"
+preset_platform = "android"
+enable_http2 = true
+enable_default_headers = true
+
+# ==============================================================================
+# 3. 桌面端 Safari macOS 系列（8 套）
+# ==============================================================================
+
+[profiles.safari_26_4_macos]
+kind = "preset"
+preset_profile = "safari_26.4"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_26_3_macos]
+kind = "preset"
+preset_profile = "safari_26.3"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_26_2_macos]
+kind = "preset"
+preset_profile = "safari_26.2"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_26_1_macos]
+kind = "preset"
+preset_profile = "safari_26.1"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_26_macos]
+kind = "preset"
+preset_profile = "safari_26"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_18_5_macos]
+kind = "preset"
+preset_profile = "safari_18.5"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_18_3_1_macos]
+kind = "preset"
+preset_profile = "safari_18.3.1"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_17_6_macos]
+kind = "preset"
+preset_profile = "safari_17.6"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+# ==============================================================================
+# 4. 移动端 Safari iOS / iPadOS 系列（6 套）
+# ==============================================================================
+
+[profiles.safari_ios_26_2]
+kind = "preset"
+preset_profile = "safari_ios_26.2"
+preset_platform = "ios"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_ios_26]
+kind = "preset"
+preset_profile = "safari_ios_26"
+preset_platform = "ios"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_ios_18_1_1]
+kind = "preset"
+preset_profile = "safari_ios_18.1.1"
+preset_platform = "ios"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_ipad_26_2]
+kind = "preset"
+preset_profile = "safari_ipad_26.2"
+preset_platform = "ios"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_ipad_26]
+kind = "preset"
+preset_profile = "safari_ipad_26"
+preset_platform = "ios"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.safari_ipad_18]
+kind = "preset"
+preset_profile = "safari_ipad_18"
+preset_platform = "ios"
+enable_http2 = true
+enable_default_headers = true
+
+# ==============================================================================
+# 5. 桌面端 Edge 系列（5 套）
+# ==============================================================================
+
+[profiles.edge_148_windows]
+kind = "preset"
+preset_profile = "edge_148"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.edge_148_macos]
+kind = "preset"
+preset_profile = "edge_148"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.edge_147_windows]
+kind = "preset"
+preset_profile = "edge_147"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.edge_145_windows]
+kind = "preset"
+preset_profile = "edge_145"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.edge_142_macos]
+kind = "preset"
+preset_profile = "edge_142"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+# ==============================================================================
+# 6. 桌面与移动端 Firefox 系列（7 套）
+# ==============================================================================
+
+[profiles.firefox_151_macos]
+kind = "preset"
+preset_profile = "firefox_151"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.firefox_151_windows]
+kind = "preset"
+preset_profile = "firefox_151"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.firefox_151_linux]
+kind = "preset"
+preset_profile = "firefox_151"
+preset_platform = "linux"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.firefox_150_windows]
+kind = "preset"
+preset_profile = "firefox_150"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.firefox_148_macos]
+kind = "preset"
+preset_profile = "firefox_148"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.firefox_145_windows]
+kind = "preset"
+preset_profile = "firefox_145"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.firefox_android_135]
+kind = "preset"
+preset_profile = "firefox_android_135"
+preset_platform = "android"
+enable_http2 = true
+enable_default_headers = true
+
+# ==============================================================================
+# 7. 桌面端 Opera 系列（3 套）
+# ==============================================================================
+
+[profiles.opera_131_windows]
+kind = "preset"
+preset_profile = "opera_131"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.opera_131_macos]
+kind = "preset"
+preset_profile = "opera_131"
+preset_platform = "macos"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.opera_130_windows]
+kind = "preset"
+preset_profile = "opera_130"
+preset_platform = "windows"
+enable_http2 = true
+enable_default_headers = true
+
+# ==============================================================================
+# 8. Android 原生 App (OkHttp) 系列（3 套）
+# ==============================================================================
+
+[profiles.okhttp_5_android]
+kind = "preset"
+preset_profile = "okhttp_5"
+preset_platform = "android"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.okhttp_4_12_android]
+kind = "preset"
+preset_profile = "okhttp_4.12"
+preset_platform = "android"
+enable_http2 = true
+enable_default_headers = true
+
+[profiles.okhttp_4_10_android]
+kind = "preset"
+preset_profile = "okhttp_4.10"
+preset_platform = "android"
+enable_http2 = true
+enable_default_headers = true
+
+# ==============================================================================
+# 9. 按市场占有率加权随机轮换（1 套）
+# ==============================================================================
+
+[profiles.random_weighted]
+kind = "weighted_random"
+
+# ==============================================================================
+# 10. 深度魔改私有模板（5 套：可逐字段微调 TLS / H2 / Header，热重载免编译）
+# ==============================================================================
+
+# 10.1 魔改 Chrome 149 (macOS)：后量子 X25519MLKEM768 + ALPS 新码点(17613) + Brotli + 每次建连扩展乱序
+[profiles.custom_chrome_pq_macos]
+kind = "custom"
+
+[profiles.custom_chrome_pq_macos.tls]
+min_tls_version = "1.2"
+max_tls_version = "1.3"
+curves_list = "X25519MLKEM768:X25519:P-256:P-384"
+cipher_list = "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA:TLS_RSA_WITH_AES_128_GCM_SHA256:TLS_RSA_WITH_AES_256_GCM_SHA384:TLS_RSA_WITH_AES_128_CBC_SHA:TLS_RSA_WITH_AES_256_CBC_SHA"
+sigalgs_list = "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512"
+alpn_protocols = ["h2", "http/1.1"]
+alps_protocols = ["h2"]
+alps_use_new_codepoint = true
+grease_enabled = true
+enable_ech_grease = true
+permute_extensions = true   # <--- 开启每次 TLS 握手自动随机打乱扩展顺序（JA3 每次变、JA4 保持稳定）
+pre_shared_key = true
+enable_ocsp_stapling = true
+enable_signed_cert_timestamps = true
+aes_hw_override = true
+cert_compressors = ["brotli"]
+
+[profiles.custom_chrome_pq_macos.http2]
+header_table_size = 65536
+enable_push = false
+initial_window_size = 6291456
+max_header_list_size = 262144
+initial_connection_window_size = 15728640
+pseudo_order = ["m", "a", "s", "p"]
+settings_order = [
+  "HeaderTableSize",
+  "EnablePush",
+  "MaxConcurrentStreams",
+  "InitialWindowSize",
+  "MaxFrameSize",
+  "MaxHeaderListSize",
+  "EnableConnectProtocol",
+  "NoRfc7540Priorities",
+]
+stream_dep_id = 0
+stream_dep_weight = 219
+stream_dep_exclusive = true
+
+[profiles.custom_chrome_pq_macos.headers]
+default_headers = [
+  ["sec-ch-ua", "\"Chromium\";v=\"149\", \"Google Chrome\";v=\"149\", \"Not:A-Brand\";v=\"24\""],
+  ["sec-ch-ua-mobile", "?0"],
+  ["sec-ch-ua-platform", "\"macOS\""],
+  ["upgrade-insecure-requests", "1"],
+  ["user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"],
+  ["accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8"],
+  ["sec-fetch-site", "none"],
+  ["sec-fetch-mode", "navigate"],
+  ["sec-fetch-user", "?1"],
+  ["sec-fetch-dest", "document"],
+  ["accept-encoding", "gzip, deflate, br, zstd"],
+  ["accept-language", "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7"],
+]
+
+# 10.2 魔改 Chrome 149 (Windows)：Windows 桌面端 UA/Sec-Ch-Ua 配套
+[profiles.custom_chrome_pq_windows]
+kind = "custom"
+
+[profiles.custom_chrome_pq_windows.tls]
+min_tls_version = "1.2"
+max_tls_version = "1.3"
+curves_list = "X25519MLKEM768:X25519:P-256:P-384"
+cipher_list = "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA:TLS_RSA_WITH_AES_128_GCM_SHA256:TLS_RSA_WITH_AES_256_GCM_SHA384:TLS_RSA_WITH_AES_128_CBC_SHA:TLS_RSA_WITH_AES_256_CBC_SHA"
+sigalgs_list = "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512"
+alpn_protocols = ["h2", "http/1.1"]
+alps_protocols = ["h2"]
+alps_use_new_codepoint = true
+grease_enabled = true
+enable_ech_grease = true
+permute_extensions = true   # <--- 开启每次 TLS 握手自动随机打乱扩展顺序
+pre_shared_key = true
+enable_ocsp_stapling = true
+enable_signed_cert_timestamps = true
+aes_hw_override = true
+cert_compressors = ["brotli"]
+
+[profiles.custom_chrome_pq_windows.http2]
+header_table_size = 65536
+enable_push = false
+initial_window_size = 6291456
+max_header_list_size = 262144
+initial_connection_window_size = 15728640
+pseudo_order = ["m", "a", "s", "p"]
+settings_order = [
+  "HeaderTableSize",
+  "EnablePush",
+  "MaxConcurrentStreams",
+  "InitialWindowSize",
+  "MaxFrameSize",
+  "MaxHeaderListSize",
+  "EnableConnectProtocol",
+  "NoRfc7540Priorities",
+]
+stream_dep_id = 0
+stream_dep_weight = 219
+stream_dep_exclusive = true
+
+[profiles.custom_chrome_pq_windows.headers]
+default_headers = [
+  ["sec-ch-ua", "\"Chromium\";v=\"149\", \"Google Chrome\";v=\"149\", \"Not:A-Brand\";v=\"24\""],
+  ["sec-ch-ua-mobile", "?0"],
+  ["sec-ch-ua-platform", "\"Windows\""],
+  ["upgrade-insecure-requests", "1"],
+  ["user-agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36"],
+  ["accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8"],
+  ["sec-fetch-site", "none"],
+  ["sec-fetch-mode", "navigate"],
+  ["sec-fetch-user", "?1"],
+  ["sec-fetch-dest", "document"],
+  ["accept-encoding", "gzip, deflate, br, zstd"],
+  ["accept-language", "en-US,en;q=0.9"],
+]
+
+# 10.3 魔改 Safari (macOS 后量子混合组 X25519MLKEM768)
+[profiles.custom_safari_macos]
+kind = "custom"
+
+[profiles.custom_safari_macos.tls]
+min_tls_version = "1.2"
+max_tls_version = "1.3"
+curves_list = "X25519MLKEM768:X25519:P-256:P-384:P-521"
+cipher_list = "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA:TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA:TLS_RSA_WITH_AES_256_GCM_SHA384:TLS_RSA_WITH_AES_128_GCM_SHA256:TLS_RSA_WITH_AES_256_CBC_SHA:TLS_RSA_WITH_AES_128_CBC_SHA:TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA:TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA:TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+sigalgs_list = "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512:rsa_pkcs1_sha1"
+alpn_protocols = ["h2", "http/1.1"]
+session_ticket = false
+grease_enabled = true
+permute_extensions = false
+pre_shared_key = false
+enable_ocsp_stapling = true
+enable_signed_cert_timestamps = true
+preserve_tls13_cipher_list = true
+cert_compressors = ["zlib"]
+
+[profiles.custom_safari_macos.http2]
+enable_push = false
+max_concurrent_streams = 100
+initial_window_size = 2097152
+initial_connection_window_size = 10485760
+no_rfc7540_priorities = true
+pseudo_order = ["m", "s", "a", "p"]
+settings_order = [
+  "HeaderTableSize",
+  "EnablePush",
+  "MaxConcurrentStreams",
+  "InitialWindowSize",
+  "MaxFrameSize",
+  "MaxHeaderListSize",
+  "EnableConnectProtocol",
+  "NoRfc7540Priorities",
+]
+
+[profiles.custom_safari_macos.headers]
+default_headers = [
+  ["accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"],
+  ["sec-fetch-site", "none"],
+  ["accept-encoding", "gzip, deflate, br"],
+  ["sec-fetch-mode", "navigate"],
+  ["user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Safari/605.1.15"],
+  ["accept-language", "ko-KR,ko;q=0.9"],
+  ["sec-fetch-dest", "document"],
+  ["priority", "u=0, i"],
+]
+
+# 10.4 魔改 Safari WebKit 对齐模板（经典曲线，JA4/JA3/H2 与真机 macOS WebKit 100% 一致）
+[profiles.custom_safari_webkit_macos]
+kind = "custom"
+
+[profiles.custom_safari_webkit_macos.tls]
+min_tls_version = "1.2"
+max_tls_version = "1.3"
+curves_list = "X25519:P-256:P-384:P-521"
+cipher_list = "TLS_AES_128_GCM_SHA256:TLS_AES_256_GCM_SHA384:TLS_CHACHA20_POLY1305_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA:TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA:TLS_RSA_WITH_AES_256_GCM_SHA384:TLS_RSA_WITH_AES_128_GCM_SHA256:TLS_RSA_WITH_AES_256_CBC_SHA:TLS_RSA_WITH_AES_128_CBC_SHA:TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA:TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA:TLS_RSA_WITH_3DES_EDE_CBC_SHA"
+sigalgs_list = "ecdsa_secp256r1_sha256:rsa_pss_rsae_sha256:rsa_pkcs1_sha256:ecdsa_secp384r1_sha384:rsa_pss_rsae_sha384:rsa_pss_rsae_sha384:rsa_pkcs1_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha512:rsa_pkcs1_sha1"
+alpn_protocols = ["h2", "http/1.1"]
+session_ticket = false
+grease_enabled = true
+permute_extensions = false
+pre_shared_key = false
+enable_ocsp_stapling = true
+enable_signed_cert_timestamps = true
+preserve_tls13_cipher_list = true
+cert_compressors = ["zlib"]
+
+[profiles.custom_safari_webkit_macos.http2]
+enable_push = false
+max_concurrent_streams = 100
+initial_window_size = 2097152
+initial_connection_window_size = 10485760
+no_rfc7540_priorities = true
+pseudo_order = ["m", "s", "a", "p"]
+settings_order = [
+  "HeaderTableSize",
+  "EnablePush",
+  "MaxConcurrentStreams",
+  "InitialWindowSize",
+  "MaxFrameSize",
+  "MaxHeaderListSize",
+  "EnableConnectProtocol",
+  "NoRfc7540Priorities",
+]
+
+[profiles.custom_safari_webkit_macos.headers]
+default_headers = [
+  ["accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"],
+  ["sec-fetch-site", "none"],
+  ["accept-encoding", "gzip, deflate, br"],
+  ["sec-fetch-mode", "navigate"],
+  ["user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Safari/605.1.15"],
+  ["accept-language", "ko-KR,ko;q=0.9"],
+  ["sec-fetch-dest", "document"],
+  ["priority", "u=0, i"],
+]
+
+# 10.5 魔改 Firefox 151 (macOS)：无 GREASE + 固定 17 扩展顺序 + record_size_limit(16385) + 三算法证书压缩
+[profiles.custom_firefox_macos]
+kind = "custom"
+
+[profiles.custom_firefox_macos.tls]
+min_tls_version = "1.2"
+max_tls_version = "1.3"
+curves_list = "X25519MLKEM768:X25519:P-256:P-384:P-521:ffdhe2048:ffdhe3072"
+cipher_list = "TLS_AES_128_GCM_SHA256:TLS_CHACHA20_POLY1305_SHA256:TLS_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256:TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256:TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384:TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA:TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA:TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA:TLS_RSA_WITH_AES_128_GCM_SHA256:TLS_RSA_WITH_AES_256_GCM_SHA384:TLS_RSA_WITH_AES_128_CBC_SHA:TLS_RSA_WITH_AES_256_CBC_SHA"
+sigalgs_list = "ecdsa_secp256r1_sha256:ecdsa_secp384r1_sha384:ecdsa_secp521r1_sha512:rsa_pss_rsae_sha256:rsa_pss_rsae_sha384:rsa_pss_rsae_sha512:rsa_pkcs1_sha256:rsa_pkcs1_sha384:rsa_pkcs1_sha512:ecdsa_sha1:rsa_pkcs1_sha1"
+alpn_protocols = ["h2", "http/1.1"]
+session_ticket = true
+grease_enabled = false
+enable_ech_grease = true
+permute_extensions = false
+extension_permutation = [0, 23, 65281, 10, 11, 35, 16, 5, 34, 18, 51, 43, 13, 45, 28, 27, 65037]
+pre_shared_key = true
+enable_ocsp_stapling = true
+enable_signed_cert_timestamps = true
+preserve_tls13_cipher_list = true
+aes_hw_override = true
+record_size_limit = 16385
+cert_compressors = ["zlib", "brotli", "zstd"]
+
+[profiles.custom_firefox_macos.http2]
+header_table_size = 65536
+enable_push = false
+initial_window_size = 131072
+max_frame_size = 16384
+initial_connection_window_size = 12582912
+pseudo_order = ["m", "p", "a", "s"]
+settings_order = [
+  "HeaderTableSize",
+  "EnablePush",
+  "MaxConcurrentStreams",
+  "InitialWindowSize",
+  "MaxFrameSize",
+  "MaxHeaderListSize",
+  "EnableConnectProtocol",
+  "NoRfc7540Priorities",
+]
+stream_dep_id = 0
+stream_dep_weight = 21
+stream_dep_exclusive = false
+
+[profiles.custom_firefox_macos.headers]
+default_headers = [
+  ["user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:151.0) Gecko/20100101 Firefox/151.0"],
+  ["accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"],
+  ["accept-language", "en-US,en;q=0.5"],
+  ["accept-encoding", "gzip, deflate, br, zstd"],
+  ["upgrade-insecure-requests", "1"],
+  ["sec-fetch-dest", "document"],
+  ["sec-fetch-mode", "navigate"],
+  ["sec-fetch-site", "none"],
+  ["sec-fetch-user", "?1"],
+  ["priority", "u=0, i"],
+]

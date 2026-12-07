@@ -1,0 +1,23 @@
+# Rust build outputs
+/target/
+**/*.rs.bk
+
+# Python build & packaging artifacts
+/dist/
+/build/
+*.egg-info/
+python_sdk/*.egg-info/
+python_sdk/build/
+python_sdk/dist/
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+
+# OS & IDE files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.sock
