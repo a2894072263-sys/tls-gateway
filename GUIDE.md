@@ -1,9 +1,10 @@
 # `tls-gateway` 指纹魔改、新增与长期升级维护手册
 
-本手册对应项目目录 `/Users/apple/Desktop/魔改TLS指纹`，覆盖三件事：
+本手册对应 `tls-gateway` 仓库根目录（`pip install tls-gateway` 对应源码仓库），覆盖四件事：
 1. 在哪里改指纹、如何新增内置/深度魔改指纹并热重载生效；
 2. 如何把真机抓包翻译成私有 Profile 并验证生效；
-3. 以后升级 `wreq` / `wreq-util` / BoringSSL / 系统工具链的注意事项与回归流程。
+3. 以后升级 `wreq` / `wreq-util` / BoringSSL / 系统工具链的注意事项与回归流程；
+4. 如何一键发布跨平台 Wheel 至 GitHub Releases 与 PyPI。
 
 ---
 
@@ -147,7 +148,6 @@ default_headers = [
 
 1. **先备份现有可运行产物与锁文件**：
    ```bash
-   cd "/Users/apple/Desktop/魔改TLS指纹"
    cp target/release/tls-gateway target/release/tls-gateway.bak
    cp Cargo.toml Cargo.toml.bak && cp Cargo.lock Cargo.lock.bak
    ```
@@ -192,3 +192,21 @@ default_headers = [
 | 某自定义 Profile 握手直接 `SSL_connect` 失败 | `cipher_list` / `curves_list` / `sigalgs_list` 中写入了 BoringSSL 不认识的名称，或 `min_tls_version > max_tls_version` | 先对比 `config/profiles.toml` 中的 `custom_chrome_pq_macos` 逐段删减定位非法字段 |
 | 调用 API 请求时被目标返回 `403` 或 `200 0B`，但浏览器正常 | （1）Profile 默认带了文档导航头 `sec-fetch-mode: navigate`，发 XHR/GraphQL 时冲突；（2）缺少前端 JS 写入的业务 Cookie（如 `ZIGZAGUUID`）或签名 | 发 API 时传 `"replace_default_headers": true` 并传入完整有序 API 头；用真实浏览器对比 Cookie 与请求头做单变量隔离，确认卡点在 TLS 还是应用层 |
 | `verify_fingerprint.py` 提示 Chrome 扩展未乱序 | 自定义配置里误把 `permute_extensions` 设为 `false`，或同时传了固定 `extension_permutation` | Chrome 110+ 配置设 `permute_extensions = true` 并删掉 `extension_permutation` |
+| 关闭 `enable_ech_grease=False` 后扩展数仍是 16 导致被拦截 | 同时切成了经典曲线 `X25519:P-256:P-384`，ClientHello 落入 256–511 字节区间触发 BoringSSL 自动插入 `padding (21)` | 保持 `curves_list="X25519MLKEM768:X25519:P-256:P-384"`，使 ClientHello > 512 字节即可稳定保持 15 扩展 |
+
+---
+
+## 五、发布新版本至 PyPI 与 GitHub Releases（全自动 5 平台打包）
+
+项目已配置 `.github/workflows/release.yml` 与 PyPI Trusted Publishing（Environment: `pypi`）。更新版本步骤：
+
+1. 同步修改三处版本号：`Cargo.toml`、`pyproject.toml`、`python_sdk/pyproject.toml`（若修改了 `config/profiles.toml`，构建时会自动通过 `include_str!` 编进二进制）。
+2. 本地构建并验收单平台 Wheel：
+   ```bash
+   maturin build --release -o dist
+   ```
+3. 提交、打标签并推送，GitHub Actions 会自动编译 5 个平台（macOS arm64/x86_64、Linux x86_64/arm64 `manylinux_2_28`、Windows x64）并自动发布到 GitHub Releases 与 PyPI：
+   ```bash
+   git add -A && git commit -m "release: v0.1.x"
+   git tag v0.1.x && git push origin main --tags
+   ```

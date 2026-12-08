@@ -1,16 +1,16 @@
 # 可选 TLS / HTTP2 指纹速查文档（共 52 套）
 
-本表对应配置文件 [config/profiles.toml](./config/profiles.toml)，在 Python 中可通过两种方式自动补全调用（无需手背名字）：
+安装：`pip install tls-gateway`（内置全部 52 套配置，免 Rust 环境）。本表对应配置文件 [config/profiles.toml](./config/profiles.toml)，在 Python 中可通过两种方式自动补全调用（`import tls_gateway` 与 `import tls_gw` 均支持）：
 
 ```python
-import tls_gw as requests_
-from tls_gw import Profile
+import tls_gateway as requests_
+from tls_gateway import Profile
 
-# 方式 1：传字符串（在 PyCharm 中输入 profile="" 会自动弹出全部 52 个可选值）
-r = requests_.get("https://tls.peet.ws/api/all", profile="safari_26_4_macos")
+# 方式 1：传字符串（在 PyCharm / VS Code 中输入 profile="" 会自动弹出全部 52 个可选值）
+r = requests_.get("https://tls.browserleaks.com/json", profile="safari_26_4_macos")
 
 # 方式 2：用枚举类（输入 Profile. 会直接列出全部 52 个选项，零拼写错误）
-r = requests_.get("https://tls.peet.ws/api/all", profile=Profile.SAFARI_26_4_MACOS)
+r = requests_.get("https://tls.browserleaks.com/json", profile=Profile.SAFARI_26_4_MACOS)
 ```
 
 ---
@@ -166,17 +166,17 @@ r = requests_.get("https://tls.peet.ws/api/all", profile=Profile.SAFARI_26_4_MAC
 | `random_fingerprint(...)` | 半定制随机入口：**传单值 = 强制锁定；传列表 = 从候选池随机抽选；不传 = 按底座合法池自动随机**；支持 `seed=` 复现 | `fp = random_fingerprint(base="chrome", curves_list=[...], alps_use_new_codepoint=[True, False], permute_extensions=True)` |
 | `CustomFingerprint(base_profile=..., tls=CustomTls(...), http2=CustomHttp2(...))` | 精准局部覆盖：只填你想改的 1~N 个参数，其余自动继承 `base_profile` 底座 | `requests_.get(url, custom_fp=fp)` 或 `requests_.Session(custom_fp=fp)` |
 
-完整可运行示例见 [examples/demo_custom_random.py](./examples/demo_custom_random.py)。
+完整可运行示例见 [examples/demo_custom_random.py](./examples/demo_custom_random.py) 与最简稳定随机示例 [examples/demo_stable_random.py](./examples/demo_stable_random.py)。
 
 ---
 
 ## 五、运行时查看网关当前加载的全部指纹
 
-如果你自己在 `config/profiles.toml` 里又新增了自定义名字，随时在 Python 里打印最新全量列表：
+如果你通过 `--profiles` 挂载了外部 `config/profiles.toml` 并新增了自定义名字，随时在 Python 里打印最新全量列表：
 
 ```python
-import tls_gw
+import tls_gateway
 
-for item in tls_gw.list_profiles()["profiles"]:
+for item in tls_gateway.list_profiles()["profiles"]:
     print(f"{item['name']:30s} | {item['kind']:15s} | {item['detail']}")
 ```
