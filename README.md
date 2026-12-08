@@ -5,19 +5,12 @@
 ## 一键安装（Python，免 Rust 环境）
 
 ```bash
-# 从 GitHub Releases 安装对应平台的预编译 Wheel（推荐，无需本地编译）
-# 查看全部平台包：https://github.com/a2894072263-sys/tls-gateway/releases
-pip install https://github.com/a2894072263-sys/tls-gateway/releases/latest/download/<对应平台.whl>
-
-# 或在本地源码目录直接打包安装
-pip install maturin
-maturin build --release -o dist
-pip install dist/*.whl
+pip install tls-gateway
 ```
 
 ```python
-import tls_gw as requests_
-from tls_gw import random_fingerprint
+import tls_gateway as requests_  # 也兼容 import tls_gw
+from tls_gateway import random_fingerprint
 
 # 无需手启网关、无需 with，首次请求自动拉起内置 Rust 网关并在退出时清理
 fp = random_fingerprint(

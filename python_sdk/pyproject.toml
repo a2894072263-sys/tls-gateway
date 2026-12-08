@@ -3,8 +3,8 @@ requires = ["setuptools>=61.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "tls-gw"
-version = "0.1.0"
+name = "tls-gateway"
+version = "0.1.1"
 description = "Python sync/async SDK for Rust BoringSSL + HTTP/2 tls-gateway"
 requires-python = ">=3.10"
 dependencies = [
@@ -13,4 +13,4 @@ dependencies = [
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["tls_gw*"]
+include = ["tls_gateway*", "tls_gw*"]
