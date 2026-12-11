@@ -9,6 +9,7 @@ import socket
 import subprocess
 import sys
 import sysconfig
+import threading
 import time
 import uuid
 from dataclasses import dataclass
@@ -389,7 +390,7 @@ class GatewayProcess:
 
     def is_healthy(self) -> bool:
         try:
-            r = httpx.get(f"{self.base_url}/healthz", timeout=1.0)
+            r = httpx.get(f"{self.base_url}/healthz", timeout=1.0, trust_env=False)
             if r.status_code != 200:
                 return False
             data = r.json()
@@ -490,7 +491,11 @@ class Session:
 
         limits = httpx.Limits(max_connections=256, max_keepalive_connections=64)
         transport = httpx.HTTPTransport(uds=uds, limits=limits) if uds else httpx.HTTPTransport(limits=limits)
-        self._client = httpx.Client(transport=transport, timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0))
+        self._client = httpx.Client(
+            transport=transport,
+            timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
+            trust_env=False,
+        )
 
     def healthz(self) -> dict[str, Any]:
         r = self._client.get(f"{self.gateway_url}/healthz")
@@ -709,6 +714,7 @@ class AsyncSession:
         self._client = httpx.AsyncClient(
             transport=transport,
             timeout=httpx.Timeout(connect=5.0, read=60.0, write=30.0, pool=5.0),
+            trust_env=False,
         )
 
     async def healthz(self) -> dict[str, Any]:
@@ -882,12 +888,15 @@ class AsyncSession:
 
 # 模块级快捷方法（像 requests.get / requests.post 一样直接用，默认无状态一次性连接）
 _DEFAULT_SESSION: Optional[Session] = None
+_DEFAULT_SESSION_LOCK = threading.Lock()
 
 
 def _get_default_session() -> Session:
     global _DEFAULT_SESSION
     if _DEFAULT_SESSION is None:
-        _DEFAULT_SESSION = Session(session_id="")
+        with _DEFAULT_SESSION_LOCK:
+            if _DEFAULT_SESSION is None:
+                _DEFAULT_SESSION = Session(session_id="")
     return _DEFAULT_SESSION
 
 

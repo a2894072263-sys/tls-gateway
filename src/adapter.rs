@@ -29,7 +29,11 @@ use crate::{
 };
 
 /// 底层 wreq 客户端封装（全仓唯一直接依赖 wreq / wreq-util 的模块）
-pub type UnderlyingClient = Client;
+#[derive(Clone)]
+pub struct UnderlyingClient {
+    pub client: Client,
+    pub default_orig_headers: OrigHeaderMap,
+}
 
 #[derive(Debug, Clone)]
 pub struct ClientBuildParams {
@@ -51,6 +55,7 @@ pub fn build_client(params: &ClientBuildParams) -> Result<UnderlyingClient> {
         &params.spec,
         params.skip_default_headers,
     )?;
+    let default_orig_headers = emulation.orig_headers.clone();
 
     let mut builder = Client::builder()
         .emulation(emulation)
@@ -77,9 +82,13 @@ pub fn build_client(params: &ClientBuildParams) -> Result<UnderlyingClient> {
         }
     }
 
-    builder
+    let client = builder
         .build()
-        .context("failed to build wreq::Client from emulation profile")
+        .context("failed to build wreq::Client from emulation profile")?;
+    Ok(UnderlyingClient {
+        client,
+        default_orig_headers,
+    })
 }
 
 pub fn compile_emulation(
@@ -299,6 +308,7 @@ pub async fn execute_fetch(
         .with_context(|| format!("invalid HTTP method: {}", req.method))?;
 
     let mut rb = client
+        .client
         .request(method, &req.url)
         .timeout(Duration::from_millis(req.timeout_ms.max(500)));
 
@@ -307,18 +317,24 @@ pub async fn execute_fetch(
     }
 
     if !req.headers.is_empty() {
-        let (hmap, orig) = parse_ordered_headers(&req.headers)?;
         if req.replace_default_headers {
+            let (hmap, orig) = parse_ordered_headers(&req.headers)?;
             rb = rb.headers(hmap).orig_headers(orig);
         } else {
+            let mut merged_orig = client.default_orig_headers.clone();
             for [k, v] in &req.headers {
                 let name = HeaderName::from_bytes(k.as_bytes())
                     .with_context(|| format!("invalid header name: {k}"))?;
                 let val = HeaderValue::from_str(v)
                     .with_context(|| format!("invalid header value for {k}"))?;
-                rb = rb.header(name, val);
+                rb = rb.header(name.clone(), val);
+                if !merged_orig.iter().any(|(existing, _)| existing == &name) {
+                    merged_orig.insert(k.clone());
+                }
             }
-            rb = rb.orig_headers(orig);
+            if !merged_orig.is_empty() {
+                rb = rb.orig_headers(merged_orig);
+            }
         }
     }
 
