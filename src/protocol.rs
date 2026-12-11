@@ -74,6 +74,12 @@ pub struct FetchRequest {
     pub session_id: String,
     #[serde(default)]
     pub proxy: Option<String>,
+    /// 可选：发送给代理服务器（HTTP CONNECT / 代理转发）的自定义请求头
+    #[serde(default)]
+    pub proxy_headers: Vec<[String; 2]>,
+    /// 是否校验证书（默认 true；调试抓包或自签代理可传 false）
+    #[serde(default = "default_true")]
+    pub verify: bool,
     /// 有序请求头二维数组，保留多语言调用方的精确顺序与大小写
     #[serde(default)]
     pub headers: Vec<[String; 2]>,
@@ -108,6 +114,10 @@ fn default_profile() -> String {
 
 fn default_timeout_ms() -> u64 {
     15_000
+}
+
+fn default_true() -> bool {
+    true
 }
 
 /// 外部稳定的转发响应契约

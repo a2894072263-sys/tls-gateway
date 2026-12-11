@@ -132,6 +132,8 @@ async fn handle_fetch(
             &req.profile,
             req.custom_fp.as_ref(),
             req.proxy.clone(),
+            req.proxy_headers.clone(),
+            req.verify,
             req.force_http1,
             req.follow_redirects,
             req.replace_default_headers,

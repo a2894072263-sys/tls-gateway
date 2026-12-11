@@ -203,15 +203,53 @@ r = requests_.post(
 print(r.status_code)
 ```
 
-### 7. 常用参数与环境变量速查
+### 7. 高并发抗封调度：`AdaptivePool` / `IdentityPool` / `build_browser_headers`（v0.2.0+）
+
+针对按 JA4 + JA4H 动态限频的风控站点，SDK 内置三项通用组件（全站点通用）：
+
+```python
+import tls_gateway as tls_gw
+
+# 1) 自适应宽指纹熔断池：按域名统计健康度，代理异常不拉黑指纹，命中拦截自动指数冷却并切换其他真实浏览器
+with tls_gw.AdaptivePool(
+    proxies=["http://proxy-a:8080", "http://proxy-b:8080"],
+    verify=False,  # 可选：跳过自签/抓包代理证书校验
+    proxy_headers_fn=lambda p: [("Proxy-Provider", "sail")] if p and ":33128" in p else None,
+) as pool:
+    # header_mode="navigate" / "cors" 自动生成与当前 TLS 严格配套且多语言分散的有序头
+    r_page = pool.get("https://example.com/item/1", header_mode="navigate", attempts=4)
+    r_api = pool.post(
+        "https://api.example.com/graphql",
+        header_mode="cors",
+        origin="https://example.com",
+        referer="https://example.com/",
+        json={"query": "{ ok }"},
+    )
+    print(pool.health_snapshot())
+
+# 2) 虚拟用户会话池：复用 Rust 侧 CookieJar / H2 连接 / TLS 1.3 PSK，满额或过期自动清理轮换
+with tls_gw.IdentityPool(size=16, max_requests_per_identity=50, ttl_secs=300) as ipool:
+    user = ipool.acquire()
+    user.get("https://example.com/", header_mode="navigate")
+    r = user.get("https://example.com/detail", header_mode="navigate", referer="https://example.com/")
+    if r.status_code == 403:
+        user.retire()  # 主动淘汰受损身份并销毁远端 session
+
+# 3) 单独生成与指定 Profile 严格配套的 JA4H 有序浏览器头
+headers = tls_gw.build_browser_headers("safari_26_4_macos", mode="cors", origin="https://example.com")
+```
+
+### 8. 常用参数与环境变量速查
 
 | 参数 / 环境变量 | 默认值 | 说明 |
 | --- | --- | --- |
 | `profile` | `"chrome_149_macos"` | 52 套内置/自定义模板名或 `Profile` 枚举 |
 | `custom_fp` | `None` | 运行时魔改对象（`CustomFingerprint` / `dict` / `"random"`） |
 | `session_id` | `get/post` 为 `""`；`Session` 自动生成 | 相同 `session_id` 复用 Cookie 与连接；传 `""` 每次全新握手 |
-| `replace_default_headers` | `False` | `True` 时不注入 Profile 默认头，完全按本次 `headers` 发送 |
+| `replace_default_headers` | `False` | `True` 时仅发本次 `headers`；`False` 时在保持默认浏览器头顺序的基础上覆盖/追加 |
 | `proxy` / `proxies` | `None` | 支持 `http://`、`https://`、`socks5://`、`socks5h://` |
+| `proxy_headers` | `None` | 发送给代理服务器（HTTP `CONNECT` 隧道）的自定义头 |
+| `verify` | `True` | 是否校验上游 TLS 证书（调试/自签代理可传 `False`） |
 | `force_http1` | `False` | 强制降级使用 HTTP/1.1 |
 | `allow_redirects` | `False` | 是否自动跟随 3xx 重定向（最多 10 跳） |
 | `TLS_GW_URL` | `http://127.0.0.1:18080` | 指定已独立部署的远端或本地网关地址（非本机地址不会自动拉起子进程） |

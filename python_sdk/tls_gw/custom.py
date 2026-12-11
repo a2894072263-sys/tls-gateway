@@ -297,6 +297,323 @@ def random_fingerprint(
     )
 
 
+DEFAULT_ACCEPT_LANGUAGES: tuple[str, ...] = (
+    "en-US,en;q=0.9",
+    "en-US,en;q=0.8",
+    "en-GB,en;q=0.9,en-US;q=0.8",
+    "ja-JP,ja;q=0.9,en-US;q=0.8,en;q=0.7",
+    "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7",
+    "zh-CN,zh;q=0.9,en;q=0.8",
+    "de-DE,de;q=0.9,en-US;q=0.8,en;q=0.7",
+    "fr-FR,fr;q=0.9,en-US;q=0.8,en;q=0.7",
+)
+
+HeaderMode = Literal["navigate", "cors"]
+
+
+def _infer_profile_meta(profile_or_family: str) -> tuple[str, str, str]:
+    """根据 profile 名或家族名推断 (family, platform, version_token)。"""
+    p = str(profile_or_family).lower()
+    if "safari" in p:
+        family = "safari"
+        if "ios" in p:
+            platform = "ios"
+        elif "ipad" in p:
+            platform = "ipad"
+        else:
+            platform = "macos"
+        for tok in ("26_4", "26_3", "26_2", "26_1", "26", "18_5", "18_3_1", "18_1_1", "18", "17_6"):
+            if tok in p:
+                return family, platform, tok.replace("_", ".")
+        return family, platform, "26.4"
+
+    if "firefox" in p:
+        family = "firefox"
+        if "windows" in p:
+            platform = "windows"
+        elif "linux" in p:
+            platform = "linux"
+        elif "android" in p:
+            platform = "android"
+        else:
+            platform = "macos"
+        for tok in ("151", "150", "148", "145", "135"):
+            if tok in p:
+                return family, platform, tok
+        return family, platform, "151"
+
+    if "okhttp" in p:
+        for tok in ("5", "4_12", "4_10"):
+            if tok in p:
+                return "okhttp", "android", tok.replace("_", ".")
+        return "okhttp", "android", "5.0"
+
+    if "edge" in p:
+        platform = "macos" if "macos" in p else "windows"
+        for tok in ("148", "147", "145", "142"):
+            if tok in p:
+                return "edge", platform, tok
+        return "edge", platform, "148"
+
+    if "opera" in p:
+        platform = "macos" if "macos" in p else "windows"
+        ver = "130" if "130" in p else "131"
+        return "opera", platform, ver
+
+    # 默认 Chrome 家族
+    if "windows" in p:
+        platform = "windows"
+    elif "linux" in p:
+        platform = "linux"
+    elif "android" in p:
+        platform = "android"
+    else:
+        platform = "macos"
+    for tok in ("149", "148", "147", "146", "145", "144", "140", "136"):
+        if tok in p:
+            return "chrome", platform, tok
+    return "chrome", platform, "149"
+
+
+def _ua_for_meta(family: str, platform: str, ver: str) -> str:
+    if family == "okhttp":
+        return f"okhttp/{ver}.0" if ver.count(".") < 2 else f"okhttp/{ver}"
+    if family == "safari":
+        if platform == "ios":
+            os_ver = ver.replace(".", "_")
+            return (
+                f"Mozilla/5.0 (iPhone; CPU iPhone OS {os_ver} like Mac OS X) "
+                f"AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{ver} Mobile/15E148 Safari/604.1"
+            )
+        if platform == "ipad":
+            os_ver = ver.replace(".", "_")
+            return (
+                f"Mozilla/5.0 (iPad; CPU OS {os_ver} like Mac OS X) "
+                f"AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{ver} Mobile/15E148 Safari/604.1"
+            )
+        return (
+            f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+            f"AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{ver} Safari/605.1.15"
+        )
+    if family == "firefox":
+        if platform == "windows":
+            return f"Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:{ver}.0) Gecko/20100101 Firefox/{ver}.0"
+        if platform == "linux":
+            return f"Mozilla/5.0 (X11; Linux x86_64; rv:{ver}.0) Gecko/20100101 Firefox/{ver}.0"
+        if platform == "android":
+            return f"Mozilla/5.0 (Android 14; Mobile; rv:{ver}.0) Gecko/{ver}.0 Firefox/{ver}.0"
+        return f"Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:{ver}.0) Gecko/20100101 Firefox/{ver}.0"
+
+    if platform == "windows":
+        os_part = "Windows NT 10.0; Win64; x64"
+    elif platform == "linux":
+        os_part = "X11; Linux x86_64"
+    elif platform == "android":
+        os_part = "Linux; Android 14; Pixel 8"
+    else:
+        os_part = "Macintosh; Intel Mac OS X 10_15_7"
+
+    if family == "edge":
+        return f"Mozilla/5.0 ({os_part}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{ver}.0.0.0 Safari/537.36 Edg/{ver}.0.0.0"
+    if family == "opera":
+        chr_ver = "145" if ver == "131" else "144"
+        return f"Mozilla/5.0 ({os_part}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{chr_ver}.0.0.0 Safari/537.36 OPR/{ver}.0.0.0"
+    if platform == "android":
+        return f"Mozilla/5.0 ({os_part}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{ver}.0.0.0 Mobile Safari/537.36"
+    return f"Mozilla/5.0 ({os_part}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{ver}.0.0.0 Safari/537.36"
+
+
+def build_browser_headers(
+    profile_or_family: Union[str, CustomFingerprint],
+    *,
+    mode: HeaderMode = "navigate",
+    accept_language: Optional[Union[str, Sequence[str]]] = None,
+    origin: Optional[str] = None,
+    referer: Optional[str] = None,
+    content_type: Optional[str] = None,
+    sec_fetch_site: Optional[str] = None,
+    extra_headers: Optional[Sequence[tuple[str, str]]] = None,
+    seed: Optional[int] = None,
+) -> list[tuple[str, str]]:
+    """生成与目标 TLS Profile 严格自洽的有序浏览器请求头（防 JA4/JA4H 错配与聚合）。
+
+    - mode="navigate"：页面文档导航头（含完整 accept / accept-encoding / sec-fetch-* / sec-ch-ua* / priority）
+    - mode="cors"：前端 XHR/Fetch/GraphQL 接口头（必含 accept-encoding 与对应浏览器头顺序）
+    - accept_language：传字符串锁定；传序列随机抽取；传 None 从 DEFAULT_ACCEPT_LANGUAGES 随机抽取
+    """
+    rng = _random.Random(seed)
+    ref_name = (
+        (profile_or_family.base_profile or "chrome")
+        if isinstance(profile_or_family, CustomFingerprint)
+        else str(profile_or_family)
+    )
+    family, platform, ver = _infer_profile_meta(ref_name)
+    ua = _ua_for_meta(family, platform, ver)
+
+    if accept_language is None:
+        lang = rng.choice(DEFAULT_ACCEPT_LANGUAGES)
+    elif isinstance(accept_language, str):
+        lang = accept_language
+    else:
+        lang = rng.choice(list(accept_language)) if accept_language else DEFAULT_ACCEPT_LANGUAGES[0]
+
+    headers: list[tuple[str, str]] = []
+
+    if family == "okhttp":
+        if mode == "cors":
+            headers.append(("content-type", content_type or "application/json"))
+            headers.append(("accept", "*/*"))
+            if origin:
+                headers.append(("origin", origin))
+            if referer:
+                headers.append(("referer", referer))
+        else:
+            headers.append(("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"))
+        headers.append(("accept-encoding", "gzip"))
+        headers.append(("accept-language", lang))
+        headers.append(("user-agent", ua))
+    elif family == "safari":
+        if mode == "navigate":
+            site = sec_fetch_site or ("same-origin" if referer else "none")
+            headers = [
+                ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+                ("sec-fetch-site", site),
+                ("accept-encoding", "gzip, deflate, br"),
+                ("sec-fetch-mode", "navigate"),
+                ("user-agent", ua),
+                ("accept-language", lang),
+                ("sec-fetch-dest", "document"),
+                ("priority", "u=0, i"),
+            ]
+            if referer:
+                headers.insert(4, ("referer", referer))
+        else:
+            site = sec_fetch_site or "same-site"
+            headers = [
+                ("content-type", content_type or "application/json"),
+                ("accept", "*/*"),
+                ("accept-encoding", "gzip, deflate, br"),
+                ("sec-fetch-site", site),
+                ("accept-language", lang),
+                ("sec-fetch-mode", "cors"),
+            ]
+            if origin:
+                headers.append(("origin", origin))
+            headers.append(("user-agent", ua))
+            if referer:
+                headers.append(("referer", referer))
+            headers.append(("sec-fetch-dest", "empty"))
+    elif family == "firefox":
+        if mode == "navigate":
+            site = sec_fetch_site or ("same-origin" if referer else "none")
+            headers = [
+                ("user-agent", ua),
+                ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"),
+                ("accept-language", lang),
+                ("accept-encoding", "gzip, deflate, br, zstd"),
+                ("upgrade-insecure-requests", "1"),
+                ("sec-fetch-dest", "document"),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-site", site),
+                ("sec-fetch-user", "?1"),
+                ("priority", "u=0, i"),
+            ]
+            if referer:
+                headers.insert(4, ("referer", referer))
+        else:
+            site = sec_fetch_site or "same-site"
+            headers = [
+                ("user-agent", ua),
+                ("accept", "*/*"),
+                ("accept-language", lang),
+                ("accept-encoding", "gzip, deflate, br, zstd"),
+                ("content-type", content_type or "application/json"),
+            ]
+            if origin:
+                headers.append(("origin", origin))
+            if referer:
+                headers.append(("referer", referer))
+            headers.extend([
+                ("sec-fetch-dest", "empty"),
+                ("sec-fetch-mode", "cors"),
+                ("sec-fetch-site", site),
+                ("priority", "u=4"),
+            ])
+    else:
+        # Chromium 家族（Chrome / Edge / Opera）
+        plat_hdr = {
+            "macos": '"macOS"',
+            "windows": '"Windows"',
+            "linux": '"Linux"',
+            "android": '"Android"',
+        }.get(platform, '"macOS"')
+        mobile_hdr = "?1" if platform == "android" else "?0"
+        if family == "edge":
+            brand_hdr = f'"Chromium";v="{ver}", "Microsoft Edge";v="{ver}", "Not:A-Brand";v="24"'
+        elif family == "opera":
+            chr_ver = "145" if ver == "131" else "144"
+            brand_hdr = f'"Chromium";v="{chr_ver}", "Opera";v="{ver}", "Not:A-Brand";v="24"'
+        else:
+            brand_hdr = f'"Chromium";v="{ver}", "Google Chrome";v="{ver}", "Not:A-Brand";v="24"'
+
+        if mode == "navigate":
+            site = sec_fetch_site or ("same-origin" if referer else "none")
+            headers = [
+                ("sec-ch-ua", brand_hdr),
+                ("sec-ch-ua-mobile", mobile_hdr),
+                ("sec-ch-ua-platform", plat_hdr),
+                ("upgrade-insecure-requests", "1"),
+                ("user-agent", ua),
+                ("accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7"),
+                ("sec-fetch-site", site),
+                ("sec-fetch-mode", "navigate"),
+                ("sec-fetch-user", "?1"),
+                ("sec-fetch-dest", "document"),
+                ("accept-encoding", "gzip, deflate, br, zstd"),
+                ("accept-language", lang),
+                ("priority", "u=0, i"),
+            ]
+            if referer:
+                headers.insert(10, ("referer", referer))
+        else:
+            site = sec_fetch_site or "same-site"
+            headers = [
+                ("sec-ch-ua", brand_hdr),
+                ("sec-ch-ua-mobile", mobile_hdr),
+                ("sec-ch-ua-platform", plat_hdr),
+                ("content-type", content_type or "application/json"),
+                ("accept", "*/*"),
+                ("user-agent", ua),
+            ]
+            if origin:
+                headers.append(("origin", origin))
+            headers.extend([
+                ("sec-fetch-site", site),
+                ("sec-fetch-mode", "cors"),
+                ("sec-fetch-dest", "empty"),
+            ])
+            if referer:
+                headers.append(("referer", referer))
+            headers.extend([
+                ("accept-encoding", "gzip, deflate, br, zstd"),
+                ("accept-language", lang),
+                ("priority", "u=1, i"),
+            ])
+
+    if extra_headers:
+        for ek, ev in extra_headers:
+            replaced = False
+            for idx, (k, _) in enumerate(headers):
+                if k.lower() == ek.lower():
+                    headers[idx] = (ek, ev)
+                    replaced = True
+                    break
+            if not replaced:
+                headers.append((ek, ev))
+
+    return headers
+
+
 def normalize_custom_fp(custom_fp: Optional[CustomFingerprintInput]) -> Optional[dict[str, Any]]:
     if custom_fp is None:
         return None

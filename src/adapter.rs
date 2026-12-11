@@ -40,6 +40,8 @@ pub struct ClientBuildParams {
     pub profile_name: String,
     pub spec: ProfileSpec,
     pub proxy: Option<String>,
+    pub proxy_headers: Vec<[String; 2]>,
+    pub verify: bool,
     pub force_http1: bool,
     pub follow_redirects: bool,
     pub skip_default_headers: bool,
@@ -59,6 +61,7 @@ pub fn build_client(params: &ClientBuildParams) -> Result<UnderlyingClient> {
 
     let mut builder = Client::builder()
         .emulation(emulation)
+        .tls_cert_verification(params.verify)
         .cookie_store(params.enable_cookies)
         .connect_timeout(params.connect_timeout)
         .pool_max_idle_per_host(params.pool_max_idle_per_host)
@@ -76,8 +79,12 @@ pub fn build_client(params: &ClientBuildParams) -> Result<UnderlyingClient> {
 
     if let Some(proxy_url) = &params.proxy {
         if !proxy_url.trim().is_empty() {
-            let proxy = Proxy::all(proxy_url.as_str())
+            let mut proxy = Proxy::all(proxy_url.as_str())
                 .with_context(|| format!("invalid proxy url: {proxy_url}"))?;
+            if !params.proxy_headers.is_empty() {
+                let (phmap, _) = parse_ordered_headers(&params.proxy_headers)?;
+                proxy = proxy.custom_http_headers(phmap);
+            }
             builder = builder.proxy(proxy);
         }
     }

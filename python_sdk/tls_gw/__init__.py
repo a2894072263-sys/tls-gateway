@@ -24,29 +24,47 @@ from .client import (
     resolve_gateway_binary,
 )
 from .custom import (
+    DEFAULT_ACCEPT_LANGUAGES,
     BaseFamily,
     CustomFingerprint,
     CustomFingerprintInput,
     CustomHttp2,
     CustomTls,
+    HeaderMode,
+    build_browser_headers,
     random_fingerprint,
+)
+from .pool import (
+    DEFAULT_ADAPTIVE_PROFILES,
+    AdaptivePool,
+    BrowserIdentity,
+    IdentityPool,
+    default_is_blocked,
 )
 from .profiles import Profile, ProfileInput, ProfileLiteral
 
 __all__ = [
+    "AdaptivePool",
     "AsyncSession",
     "BaseFamily",
+    "BrowserIdentity",
     "CustomFingerprint",
     "CustomFingerprintInput",
     "CustomHttp2",
     "CustomTls",
+    "DEFAULT_ACCEPT_LANGUAGES",
+    "DEFAULT_ADAPTIVE_PROFILES",
     "GatewayError",
     "GatewayProcess",
+    "HeaderMode",
+    "IdentityPool",
     "Profile",
     "ProfileInput",
     "ProfileLiteral",
     "Response",
     "Session",
+    "build_browser_headers",
+    "default_is_blocked",
     "delete",
     "ensure_gateway",
     "get",

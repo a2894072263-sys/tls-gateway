@@ -1,0 +1,489 @@
+"""通用高抗封调度层：自适应宽指纹熔断池（AdaptivePool）与虚拟用户会话池（IdentityPool）。
+
+两者均为全站点通用组件，不耦合任何具体业务站点：
+1. AdaptivePool：按目标域名独立追踪每个真实浏览器 Profile 的健康度；区分代理/网络异常
+   （换出口重试、不拉黑指纹）与 WAF/业务拦截（指数冷却 + 自动切池 + 到期半开恢复）。
+2. IdentityPool：基于 Rust 侧 SessionPool 维护一组“虚拟浏览器用户”（每个身份绑定独立
+   session_id + Profile + 代理 + 语言，自动复用 CookieJar / H2 连接 / TLS 1.3 PSK），
+   达到最大请求数、TTL 到期或主动 retire 时自动清理并轮换新身份。
+"""
+
+from __future__ import annotations
+
+import logging
+import random
+import threading
+import time
+import uuid
+from dataclasses import dataclass, field
+from typing import Any, Callable, Literal, Mapping, Optional, Sequence, Union
+from urllib.parse import urlsplit
+
+from .client import HeadersInput, Response, Session
+from .custom import (
+    DEFAULT_ACCEPT_LANGUAGES,
+    CustomFingerprintInput,
+    build_browser_headers,
+)
+from .profiles import Profile, ProfileInput
+
+_LOGGER = logging.getLogger(__name__)
+
+# 默认宽池：覆盖桌面/移动端多内核高信誉真实大盘指纹（不针对单一站点删减）
+DEFAULT_ADAPTIVE_PROFILES: tuple[str, ...] = (
+    Profile.CHROME_149_MACOS.value,
+    Profile.CHROME_148_MACOS.value,
+    Profile.CHROME_147_WINDOWS.value,
+    Profile.CHROME_146_MACOS.value,
+    Profile.CHROME_149_ANDROID.value,
+    Profile.SAFARI_26_4_MACOS.value,
+    Profile.SAFARI_26_2_MACOS.value,
+    Profile.SAFARI_18_5_MACOS.value,
+    Profile.SAFARI_17_6_MACOS.value,
+    Profile.SAFARI_IOS_26_2.value,
+    Profile.SAFARI_IOS_18_1_1.value,
+    Profile.SAFARI_IPAD_18.value,
+    Profile.EDGE_148_WINDOWS.value,
+    Profile.EDGE_148_MACOS.value,
+    Profile.FIREFOX_151_MACOS.value,
+    Profile.FIREFOX_150_WINDOWS.value,
+    Profile.FIREFOX_148_MACOS.value,
+    Profile.OPERA_131_WINDOWS.value,
+    Profile.OPERA_131_MACOS.value,
+    Profile.OKHTTP_5_ANDROID.value,
+    Profile.OKHTTP_4_12_ANDROID.value,
+    Profile.CUSTOM_CHROME_PQ_MACOS.value,
+    Profile.CUSTOM_SAFARI_WEBKIT_MACOS.value,
+    Profile.CUSTOM_FIREFOX_MACOS.value,
+)
+
+
+def default_is_blocked(resp: Response) -> bool:
+    """通用默认拦截判定：403 / 429 或 HTTP 200 空响应体。"""
+    if resp.status_code in (403, 429):
+        return True
+    if resp.status_code == 200 and not resp.content:
+        return True
+    return False
+
+
+def _host_key(url: str) -> str:
+    parts = urlsplit(url)
+    return (parts.hostname or url).lower()
+
+
+class AdaptivePool:
+    """按目标域名自动追踪 Profile 健康度与指数冷却熔断的通用请求池。"""
+
+    def __init__(
+        self,
+        *,
+        session: Optional[Session] = None,
+        profiles: Sequence[ProfileInput] = DEFAULT_ADAPTIVE_PROFILES,
+        proxies: Optional[Sequence[Optional[str]]] = None,
+        proxy_headers_fn: Optional[Callable[[Optional[str]], Optional[HeadersInput]]] = None,
+        accept_languages: Sequence[str] = DEFAULT_ACCEPT_LANGUAGES,
+        cooldown_steps: Sequence[float] = (180.0, 600.0, 1800.0),
+        is_blocked: Optional[Callable[[Response], bool]] = None,
+        verify: bool = True,
+        timeout: float = 15.0,
+        per_host_isolation: bool = True,
+    ) -> None:
+        if not profiles:
+            raise ValueError("profiles cannot be empty")
+        self._owned_session = session is None
+        self.session = Session(session_id="", verify=verify, timeout=timeout) if session is None else session
+        self.profiles = tuple(str(p) for p in profiles)
+        self.proxies = tuple(proxies) if proxies else (None,)
+        self.proxy_headers_fn = proxy_headers_fn
+        self.accept_languages = tuple(accept_languages) or DEFAULT_ACCEPT_LANGUAGES
+        self.cooldown_steps = tuple(float(s) for s in cooldown_steps) or (180.0, 600.0, 1800.0)
+        self.is_blocked = default_is_blocked if is_blocked is None else is_blocked
+        self.verify = verify
+        self.timeout = timeout
+        self.per_host_isolation = per_host_isolation
+        self._lock = threading.Lock()
+        # host -> profile -> {blocks, cooldown_until, ok_count, fail_count}
+        self._state: dict[str, dict[str, dict[str, Any]]] = {}
+
+    def _bucket(self, host: str) -> dict[str, dict[str, Any]]:
+        key = host if self.per_host_isolation else "__global__"
+        bucket = self._state.get(key)
+        if bucket is None:
+            bucket = {
+                p: {"blocks": 0, "cooldown_until": 0.0, "ok_count": 0, "fail_count": 0}
+                for p in self.profiles
+            }
+            self._state[key] = bucket
+        return bucket
+
+    def pick(self, host: str, exclude: Sequence[str] = ()) -> str:
+        now = time.time()
+        excluded = set(exclude)
+        with self._lock:
+            bucket = self._bucket(host)
+            ready = [
+                p for p in self.profiles
+                if p not in excluded and bucket[p]["cooldown_until"] <= now
+            ]
+            if ready:
+                return random.choice(ready)
+            candidates = [p for p in self.profiles if p not in excluded] or list(self.profiles)
+            return min(candidates, key=lambda p: bucket[p]["cooldown_until"])
+
+    def record_success(self, host: str, profile: str) -> None:
+        with self._lock:
+            st = self._bucket(host).get(profile)
+            if st is not None:
+                st["blocks"] = 0
+                st["cooldown_until"] = 0.0
+                st["ok_count"] += 1
+
+    def record_block(self, host: str, profile: str) -> float:
+        now = time.time()
+        with self._lock:
+            bucket = self._bucket(host)
+            st = bucket.get(profile)
+            if st is None:
+                return 0.0
+            st["blocks"] += 1
+            st["fail_count"] += 1
+            idx = min(st["blocks"] - 1, len(self.cooldown_steps) - 1)
+            cooldown = self.cooldown_steps[idx]
+            st["cooldown_until"] = now + cooldown
+            healthy = sum(1 for v in bucket.values() if v["cooldown_until"] <= now)
+        _LOGGER.info(
+            "tls_gw AdaptivePool[%s] cooldown %s for %.0fs (blocks=%d, healthy=%d/%d)",
+            host, profile, cooldown, st["blocks"], healthy, len(self.profiles),
+        )
+        return cooldown
+
+    def health_snapshot(self, host: Optional[str] = None) -> dict[str, Any]:
+        now = time.time()
+        with self._lock:
+            targets = [host] if host is not None else list(self._state.keys())
+            out: dict[str, Any] = {}
+            for h in targets:
+                if h is None:
+                    continue
+                bucket = self._bucket(h)
+                healthy = [p for p, v in bucket.items() if v["cooldown_until"] <= now]
+                cooled = {
+                    p: round(v["cooldown_until"] - now, 1)
+                    for p, v in bucket.items()
+                    if v["cooldown_until"] > now
+                }
+                out[h] = {
+                    "healthy_count": len(healthy),
+                    "total_count": len(self.profiles),
+                    "cooled": cooled,
+                }
+            return out
+
+    def _pick_proxies(self, attempts: int) -> list[Optional[str]]:
+        if len(self.proxies) <= 1:
+            return [self.proxies[0]] * attempts
+        pool = list(self.proxies)
+        random.shuffle(pool)
+        return [pool[i % len(pool)] for i in range(attempts)]
+
+    def fetch(
+        self,
+        method: str,
+        url: str,
+        *,
+        attempts: int = 4,
+        header_mode: Literal["native", "navigate", "cors"] = "native",
+        headers: Optional[HeadersInput] = None,
+        cookies: Optional[Union[Mapping[str, str], str]] = None,
+        params: Optional[Mapping[str, Any]] = None,
+        data: Optional[Union[bytes, str, Mapping[str, Any]]] = None,
+        json: Any = None,
+        origin: Optional[str] = None,
+        referer: Optional[str] = None,
+        content_type: Optional[str] = None,
+        proxy: Optional[str] = None,
+        proxy_headers: Optional[HeadersInput] = None,
+        verify: Optional[bool] = None,
+        timeout: Optional[float] = None,
+        allow_redirects: Optional[bool] = None,
+        force_http1: Optional[bool] = None,
+        is_blocked: Optional[Callable[[Response], bool]] = None,
+    ) -> Response:
+        """带自适应多指纹 + 多出口容错重试的请求入口。"""
+        host = _host_key(url)
+        checker = self.is_blocked if is_blocked is None else is_blocked
+        eff_verify = self.verify if verify is None else verify
+        eff_timeout = self.timeout if timeout is None else timeout
+        exit_list = [proxy] * max(1, attempts) if proxy is not None else self._pick_proxies(max(1, attempts))
+
+        tried_profiles: list[str] = []
+        last_resp: Optional[Response] = None
+        last_exc: Optional[Exception] = None
+
+        extra_pairs: Optional[list[tuple[str, str]]] = None
+        if headers is not None:
+            raw_items = headers.items() if isinstance(headers, Mapping) else headers
+            extra_pairs = [(str(k), str(v)) for k, v in raw_items]
+
+        for exit_url in exit_list:
+            prof = self.pick(host, exclude=tried_profiles)
+            tried_profiles.append(prof)
+
+            if header_mode == "native":
+                req_headers = headers
+                replace_defaults = False
+            else:
+                req_headers = build_browser_headers(
+                    prof,
+                    mode=header_mode,
+                    accept_language=self.accept_languages,
+                    origin=origin,
+                    referer=referer,
+                    content_type=content_type,
+                    extra_headers=extra_pairs,
+                )
+                replace_defaults = True
+
+            eff_pheaders = proxy_headers
+            if eff_pheaders is None and self.proxy_headers_fn is not None:
+                eff_pheaders = self.proxy_headers_fn(exit_url)
+
+            try:
+                resp = self.session.request(
+                    method,
+                    url,
+                    params=params,
+                    headers=req_headers,
+                    cookies=cookies,
+                    data=data,
+                    json=json,
+                    profile=prof,
+                    session_id="",
+                    proxy=exit_url,
+                    proxy_headers=eff_pheaders,
+                    verify=eff_verify,
+                    replace_default_headers=replace_defaults,
+                    timeout=eff_timeout,
+                    allow_redirects=allow_redirects,
+                    force_http1=force_http1,
+                )
+            except Exception as exc:
+                # 代理/网络层错误不惩罚 Profile，直接换出口重试
+                last_exc = exc
+                continue
+
+            last_resp = resp
+            if not checker(resp):
+                self.record_success(host, prof)
+                return resp
+            self.record_block(host, prof)
+
+        if last_resp is not None:
+            return last_resp
+        assert last_exc is not None
+        raise last_exc
+
+    def get(self, url: str, **kwargs: Any) -> Response:
+        return self.fetch("GET", url, **kwargs)
+
+    def post(self, url: str, **kwargs: Any) -> Response:
+        return self.fetch("POST", url, **kwargs)
+
+    def close(self) -> None:
+        if self._owned_session:
+            self.session.close()
+
+    def __enter__(self) -> "AdaptivePool":
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()
+
+
+@dataclass
+class BrowserIdentity:
+    """一个持续存在的虚拟浏览器身份（共享 session_id、CookieJar、H2 连接与 TLS 1.3 PSK）。"""
+
+    session_id: str
+    profile: str
+    accept_language: str
+    proxy: Optional[str] = None
+    proxy_headers: Optional[HeadersInput] = None
+    custom_fp: Optional[CustomFingerprintInput] = None
+    created_at: float = field(default_factory=time.time)
+    request_count: int = 0
+    _pool: Optional["IdentityPool"] = field(default=None, repr=False, compare=False)
+
+    def request(
+        self,
+        method: str,
+        url: str,
+        *,
+        header_mode: Literal["native", "navigate", "cors"] = "native",
+        headers: Optional[HeadersInput] = None,
+        cookies: Optional[Union[Mapping[str, str], str]] = None,
+        params: Optional[Mapping[str, Any]] = None,
+        data: Optional[Union[bytes, str, Mapping[str, Any]]] = None,
+        json: Any = None,
+        origin: Optional[str] = None,
+        referer: Optional[str] = None,
+        content_type: Optional[str] = None,
+        verify: Optional[bool] = None,
+        timeout: Optional[float] = None,
+        allow_redirects: Optional[bool] = None,
+        force_http1: Optional[bool] = None,
+    ) -> Response:
+        assert self._pool is not None, "BrowserIdentity is not bound to an IdentityPool"
+        if header_mode == "native":
+            req_headers = headers
+            replace_defaults = False
+        else:
+            extra_pairs = None
+            if headers is not None:
+                raw_items = headers.items() if isinstance(headers, Mapping) else headers
+                extra_pairs = [(str(k), str(v)) for k, v in raw_items]
+            req_headers = build_browser_headers(
+                self.profile,
+                mode=header_mode,
+                accept_language=self.accept_language,
+                origin=origin,
+                referer=referer,
+                content_type=content_type,
+                extra_headers=extra_pairs,
+            )
+            replace_defaults = True
+
+        self.request_count += 1
+        return self._pool.session.request(
+            method,
+            url,
+            params=params,
+            headers=req_headers,
+            cookies=cookies,
+            data=data,
+            json=json,
+            profile=self.profile,
+            custom_fp=self.custom_fp,
+            session_id=self.session_id,
+            proxy=self.proxy,
+            proxy_headers=self.proxy_headers,
+            verify=self._pool.verify if verify is None else verify,
+            replace_default_headers=replace_defaults,
+            timeout=self._pool.timeout if timeout is None else timeout,
+            allow_redirects=allow_redirects,
+            force_http1=force_http1,
+        )
+
+    def get(self, url: str, **kwargs: Any) -> Response:
+        return self.request("GET", url, **kwargs)
+
+    def post(self, url: str, **kwargs: Any) -> Response:
+        return self.request("POST", url, **kwargs)
+
+    def retire(self) -> None:
+        if self._pool is not None:
+            self._pool.retire(self)
+
+
+class IdentityPool:
+    """虚拟用户会话池：复用 Rust 侧 CookieJar / H2 / TLS 1.3 PSK，并在满额或过期时自动轮换。"""
+
+    def __init__(
+        self,
+        *,
+        size: int = 16,
+        session: Optional[Session] = None,
+        profiles: Sequence[ProfileInput] = DEFAULT_ADAPTIVE_PROFILES,
+        proxies: Optional[Sequence[Optional[str]]] = None,
+        proxy_headers_fn: Optional[Callable[[Optional[str]], Optional[HeadersInput]]] = None,
+        accept_languages: Sequence[str] = DEFAULT_ACCEPT_LANGUAGES,
+        max_requests_per_identity: int = 50,
+        ttl_secs: float = 300.0,
+        verify: bool = True,
+        timeout: float = 15.0,
+    ) -> None:
+        if size < 1:
+            raise ValueError("size must be >= 1")
+        if not profiles:
+            raise ValueError("profiles cannot be empty")
+        self._owned_session = session is None
+        self.session = Session(session_id="", verify=verify, timeout=timeout) if session is None else session
+        self.size = size
+        self.profiles = tuple(str(p) for p in profiles)
+        self.proxies = tuple(proxies) if proxies else (None,)
+        self.proxy_headers_fn = proxy_headers_fn
+        self.accept_languages = tuple(accept_languages) or DEFAULT_ACCEPT_LANGUAGES
+        self.max_requests_per_identity = max_requests_per_identity
+        self.ttl_secs = ttl_secs
+        self.verify = verify
+        self.timeout = timeout
+        self._lock = threading.Lock()
+        self._identities: list[BrowserIdentity] = [self._spawn() for _ in range(size)]
+        self._cursor = 0
+
+    def _spawn(self) -> BrowserIdentity:
+        proxy = random.choice(self.proxies)
+        pheaders = self.proxy_headers_fn(proxy) if self.proxy_headers_fn is not None else None
+        return BrowserIdentity(
+            session_id=f"id_{uuid.uuid4().hex[:14]}",
+            profile=random.choice(self.profiles),
+            accept_language=random.choice(self.accept_languages),
+            proxy=proxy,
+            proxy_headers=pheaders,
+            _pool=self,
+        )
+
+    def _is_expired(self, ident: BrowserIdentity, now: float) -> bool:
+        if ident.request_count >= self.max_requests_per_identity:
+            return True
+        if self.ttl_secs > 0 and (now - ident.created_at) >= self.ttl_secs:
+            return True
+        return False
+
+    def _clear_remote(self, session_id: str) -> None:
+        try:
+            self.session.clear_session(session_id)
+        except Exception:
+            pass
+
+    def acquire(self) -> BrowserIdentity:
+        now = time.time()
+        old_sid: Optional[str] = None
+        with self._lock:
+            idx = self._cursor % len(self._identities)
+            self._cursor += 1
+            ident = self._identities[idx]
+            if self._is_expired(ident, now):
+                old_sid = ident.session_id
+                ident = self._spawn()
+                self._identities[idx] = ident
+        if old_sid is not None:
+            self._clear_remote(old_sid)
+        return ident
+
+    def retire(self, identity: BrowserIdentity) -> None:
+        replaced = False
+        with self._lock:
+            for idx, cur in enumerate(self._identities):
+                if cur.session_id == identity.session_id:
+                    self._identities[idx] = self._spawn()
+                    replaced = True
+                    break
+        if replaced:
+            self._clear_remote(identity.session_id)
+
+    def close(self) -> None:
+        with self._lock:
+            sids = [i.session_id for i in self._identities]
+            self._identities.clear()
+        for sid in sids:
+            self._clear_remote(sid)
+        if self._owned_session:
+            self.session.close()
+
+    def __enter__(self) -> "IdentityPool":
+        return self
+
+    def __exit__(self, *_: Any) -> None:
+        self.close()

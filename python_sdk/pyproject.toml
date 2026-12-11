@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tls-gateway"
-version = "0.1.3"
+version = "0.2.0"
 description = "Python sync/async SDK for Rust BoringSSL + HTTP/2 tls-gateway"
 requires-python = ">=3.10"
 dependencies = [

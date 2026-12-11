@@ -217,6 +217,13 @@ def _normalize_headers(
     return ordered
 
 
+def _normalize_proxy_headers(
+    base_proxy_headers: Optional[HeadersInput],
+    req_proxy_headers: Optional[HeadersInput],
+) -> list[list[str]]:
+    return _normalize_headers(base_proxy_headers, req_proxy_headers, cookies=None, has_json=False)
+
+
 def _build_payload(
     method: str,
     url: str,
@@ -225,6 +232,8 @@ def _build_payload(
     custom_fp: Optional[CustomFingerprintInput],
     session_id: str,
     proxy: Optional[str],
+    proxy_headers: Optional[list[list[str]]] = None,
+    verify: bool = True,
     params: Optional[Mapping[str, Any]],
     base_headers: Optional[HeadersInput],
     headers: Optional[HeadersInput],
@@ -245,12 +254,15 @@ def _build_payload(
         "profile": profile,
         "session_id": session_id,
         "proxy": proxy,
+        "verify": bool(verify),
         "headers": ordered_headers,
         "replace_default_headers": replace_default_headers,
         "timeout_ms": int(max(0.5, timeout) * 1000),
         "follow_redirects": allow_redirects,
         "force_http1": force_http1,
     }
+    if proxy_headers:
+        payload["proxy_headers"] = proxy_headers
     fp_dict = normalize_custom_fp(custom_fp)
     if fp_dict is not None:
         payload["custom_fp"] = fp_dict
@@ -461,6 +473,8 @@ class Session:
         session_id: Optional[str] = None,
         proxy: Optional[str] = None,
         proxies: Optional[Mapping[str, str]] = None,
+        proxy_headers: Optional[HeadersInput] = None,
+        verify: bool = True,
         headers: Optional[HeadersInput] = None,
         timeout: float = 15.0,
         allow_redirects: bool = False,
@@ -474,6 +488,8 @@ class Session:
         # 默认为每个 Session 生成唯一 session_id，自动开启 Rust 端 Cookie 与连接复用
         self.session_id = f"py_{uuid.uuid4().hex[:12]}" if session_id is None else session_id
         self.proxy = _resolve_proxy(proxy, proxies)
+        self.proxy_headers = proxy_headers
+        self.verify = verify
         self.headers = headers
         self.timeout = timeout
         self.allow_redirects = allow_redirects
@@ -533,6 +549,8 @@ class Session:
         session_id: Optional[str] = None,
         proxy: Optional[str] = None,
         proxies: Optional[Mapping[str, str]] = None,
+        proxy_headers: Optional[HeadersInput] = None,
+        verify: Optional[bool] = None,
         replace_default_headers: bool = False,
         timeout: Optional[float] = None,
         allow_redirects: Optional[bool] = None,
@@ -540,6 +558,8 @@ class Session:
     ) -> Response:
         eff_timeout = self.timeout if timeout is None else timeout
         eff_proxy = _resolve_proxy(proxy, proxies)
+        eff_proxy_headers = _normalize_proxy_headers(self.proxy_headers, proxy_headers)
+        eff_verify = self.verify if verify is None else verify
         eff_custom_fp = self.custom_fp if custom_fp is None else custom_fp
         payload = _build_payload(
             method,
@@ -548,6 +568,8 @@ class Session:
             custom_fp=eff_custom_fp,
             session_id=self.session_id if session_id is None else session_id,
             proxy=self.proxy if eff_proxy is None else eff_proxy,
+            proxy_headers=eff_proxy_headers,
+            verify=eff_verify,
             params=params,
             base_headers=self.headers,
             headers=headers,
@@ -578,6 +600,8 @@ class Session:
         session_id: Optional[str] = None,
         proxy: Optional[str] = None,
         proxies: Optional[Mapping[str, str]] = None,
+        proxy_headers: Optional[HeadersInput] = None,
+        verify: Optional[bool] = None,
         replace_default_headers: bool = False,
         timeout: Optional[float] = None,
         allow_redirects: Optional[bool] = None,
@@ -594,6 +618,8 @@ class Session:
             session_id=session_id,
             proxy=proxy,
             proxies=proxies,
+            proxy_headers=proxy_headers,
+            verify=verify,
             replace_default_headers=replace_default_headers,
             timeout=timeout,
             allow_redirects=allow_redirects,
@@ -614,6 +640,8 @@ class Session:
         session_id: Optional[str] = None,
         proxy: Optional[str] = None,
         proxies: Optional[Mapping[str, str]] = None,
+        proxy_headers: Optional[HeadersInput] = None,
+        verify: Optional[bool] = None,
         replace_default_headers: bool = False,
         timeout: Optional[float] = None,
         allow_redirects: Optional[bool] = None,
@@ -632,6 +660,8 @@ class Session:
             session_id=session_id,
             proxy=proxy,
             proxies=proxies,
+            proxy_headers=proxy_headers,
+            verify=verify,
             replace_default_headers=replace_default_headers,
             timeout=timeout,
             allow_redirects=allow_redirects,
@@ -679,6 +709,8 @@ class AsyncSession:
         session_id: Optional[str] = None,
         proxy: Optional[str] = None,
         proxies: Optional[Mapping[str, str]] = None,
+        proxy_headers: Optional[HeadersInput] = None,
+        verify: bool = True,
         headers: Optional[HeadersInput] = None,
         timeout: float = 15.0,
         allow_redirects: bool = False,
@@ -691,6 +723,8 @@ class AsyncSession:
         self.custom_fp = custom_fp
         self.session_id = f"pya_{uuid.uuid4().hex[:12]}" if session_id is None else session_id
         self.proxy = _resolve_proxy(proxy, proxies)
+        self.proxy_headers = proxy_headers
+        self.verify = verify
         self.headers = headers
         self.timeout = timeout
         self.allow_redirects = allow_redirects
@@ -753,6 +787,8 @@ class AsyncSession:
         session_id: Optional[str] = None,
         proxy: Optional[str] = None,
         proxies: Optional[Mapping[str, str]] = None,
+        proxy_headers: Optional[HeadersInput] = None,
+        verify: Optional[bool] = None,
         replace_default_headers: bool = False,
         timeout: Optional[float] = None,
         allow_redirects: Optional[bool] = None,
@@ -760,6 +796,8 @@ class AsyncSession:
     ) -> Response:
         eff_timeout = self.timeout if timeout is None else timeout
         eff_proxy = _resolve_proxy(proxy, proxies)
+        eff_proxy_headers = _normalize_proxy_headers(self.proxy_headers, proxy_headers)
+        eff_verify = self.verify if verify is None else verify
         eff_custom_fp = self.custom_fp if custom_fp is None else custom_fp
         payload = _build_payload(
             method,
@@ -768,6 +806,8 @@ class AsyncSession:
             custom_fp=eff_custom_fp,
             session_id=self.session_id if session_id is None else session_id,
             proxy=self.proxy if eff_proxy is None else eff_proxy,
+            proxy_headers=eff_proxy_headers,
+            verify=eff_verify,
             params=params,
             base_headers=self.headers,
             headers=headers,
@@ -798,6 +838,8 @@ class AsyncSession:
         session_id: Optional[str] = None,
         proxy: Optional[str] = None,
         proxies: Optional[Mapping[str, str]] = None,
+        proxy_headers: Optional[HeadersInput] = None,
+        verify: Optional[bool] = None,
         replace_default_headers: bool = False,
         timeout: Optional[float] = None,
         allow_redirects: Optional[bool] = None,
@@ -814,6 +856,8 @@ class AsyncSession:
             session_id=session_id,
             proxy=proxy,
             proxies=proxies,
+            proxy_headers=proxy_headers,
+            verify=verify,
             replace_default_headers=replace_default_headers,
             timeout=timeout,
             allow_redirects=allow_redirects,
@@ -834,6 +878,8 @@ class AsyncSession:
         session_id: Optional[str] = None,
         proxy: Optional[str] = None,
         proxies: Optional[Mapping[str, str]] = None,
+        proxy_headers: Optional[HeadersInput] = None,
+        verify: Optional[bool] = None,
         replace_default_headers: bool = False,
         timeout: Optional[float] = None,
         allow_redirects: Optional[bool] = None,
@@ -852,6 +898,8 @@ class AsyncSession:
             session_id=session_id,
             proxy=proxy,
             proxies=proxies,
+            proxy_headers=proxy_headers,
+            verify=verify,
             replace_default_headers=replace_default_headers,
             timeout=timeout,
             allow_redirects=allow_redirects,
@@ -914,6 +962,8 @@ def request(
     session_id: str = "",
     proxy: Optional[str] = None,
     proxies: Optional[Mapping[str, str]] = None,
+    proxy_headers: Optional[HeadersInput] = None,
+    verify: bool = True,
     replace_default_headers: bool = False,
     timeout: float = 15.0,
     allow_redirects: bool = False,
@@ -932,6 +982,8 @@ def request(
         session_id=session_id,
         proxy=proxy,
         proxies=proxies,
+        proxy_headers=proxy_headers,
+        verify=verify,
         replace_default_headers=replace_default_headers,
         timeout=timeout,
         allow_redirects=allow_redirects,
@@ -950,6 +1002,8 @@ def get(
     session_id: str = "",
     proxy: Optional[str] = None,
     proxies: Optional[Mapping[str, str]] = None,
+    proxy_headers: Optional[HeadersInput] = None,
+    verify: bool = True,
     replace_default_headers: bool = False,
     timeout: float = 15.0,
     allow_redirects: bool = False,
@@ -966,6 +1020,8 @@ def get(
         session_id=session_id,
         proxy=proxy,
         proxies=proxies,
+        proxy_headers=proxy_headers,
+        verify=verify,
         replace_default_headers=replace_default_headers,
         timeout=timeout,
         allow_redirects=allow_redirects,
@@ -986,6 +1042,8 @@ def post(
     session_id: str = "",
     proxy: Optional[str] = None,
     proxies: Optional[Mapping[str, str]] = None,
+    proxy_headers: Optional[HeadersInput] = None,
+    verify: bool = True,
     replace_default_headers: bool = False,
     timeout: float = 15.0,
     allow_redirects: bool = False,
@@ -1004,6 +1062,8 @@ def post(
         session_id=session_id,
         proxy=proxy,
         proxies=proxies,
+        proxy_headers=proxy_headers,
+        verify=verify,
         replace_default_headers=replace_default_headers,
         timeout=timeout,
         allow_redirects=allow_redirects,
