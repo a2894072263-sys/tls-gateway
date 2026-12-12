@@ -214,6 +214,7 @@ import tls_gateway as tls_gw
 with tls_gw.AdaptivePool(
     proxies=["http://proxy-a:8080", "http://proxy-b:8080"],
     verify=False,  # 可选：跳过自签/抓包代理证书校验
+    http1_fallback=True,  # 可选：H2 全轮拦截时自动切换 HTTP/1.1 独立 JA4H 轨道回退
     proxy_headers_fn=lambda p: [("Proxy-Provider", "sail")] if p and ":33128" in p else None,
 ) as pool:
     # header_mode="navigate" / "cors" 自动生成与当前 TLS 严格配套且多语言分散的有序头

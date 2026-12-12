@@ -503,6 +503,7 @@ def build_browser_headers(
             if referer:
                 headers.append(("referer", referer))
             headers.append(("sec-fetch-dest", "empty"))
+            headers.append(("priority", "u=3, i"))
     elif family == "firefox":
         if mode == "navigate":
             site = sec_fetch_site or ("same-origin" if referer else "none")

@@ -88,6 +88,8 @@ class AdaptivePool:
         verify: bool = True,
         timeout: float = 15.0,
         per_host_isolation: bool = True,
+        http1_fallback: bool = False,
+        http1_fallback_attempts: int = 2,
     ) -> None:
         if not profiles:
             raise ValueError("profiles cannot be empty")
@@ -102,6 +104,8 @@ class AdaptivePool:
         self.verify = verify
         self.timeout = timeout
         self.per_host_isolation = per_host_isolation
+        self.http1_fallback = bool(http1_fallback)
+        self.http1_fallback_attempts = max(1, int(http1_fallback_attempts))
         self._lock = threading.Lock()
         # host -> profile -> {blocks, cooldown_until, ok_count, fail_count}
         self._state: dict[str, dict[str, dict[str, Any]]] = {}
@@ -208,33 +212,32 @@ class AdaptivePool:
         timeout: Optional[float] = None,
         allow_redirects: Optional[bool] = None,
         force_http1: Optional[bool] = None,
+        http1_fallback: Optional[bool] = None,
         is_blocked: Optional[Callable[[Response], bool]] = None,
     ) -> Response:
-        """带自适应多指纹 + 多出口容错重试的请求入口。"""
+        """带自适应多指纹 + 多出口容错重试（+ 可选 HTTP/1.1 轨道回退）的请求入口。"""
         host = _host_key(url)
         checker = self.is_blocked if is_blocked is None else is_blocked
         eff_verify = self.verify if verify is None else verify
         eff_timeout = self.timeout if timeout is None else timeout
+        eff_h1_fallback = self.http1_fallback if http1_fallback is None else bool(http1_fallback)
         exit_list = [proxy] * max(1, attempts) if proxy is not None else self._pick_proxies(max(1, attempts))
 
         tried_profiles: list[str] = []
         last_resp: Optional[Response] = None
         last_exc: Optional[Exception] = None
+        saw_block = False
 
         extra_pairs: Optional[list[tuple[str, str]]] = None
         if headers is not None:
             raw_items = headers.items() if isinstance(headers, Mapping) else headers
             extra_pairs = [(str(k), str(v)) for k, v in raw_items]
 
-        for exit_url in exit_list:
-            prof = self.pick(host, exclude=tried_profiles)
-            tried_profiles.append(prof)
-
+        def _build_req_headers(prof: str) -> tuple[Optional[HeadersInput], bool]:
             if header_mode == "native":
-                req_headers = headers
-                replace_defaults = False
-            else:
-                req_headers = build_browser_headers(
+                return headers, False
+            return (
+                build_browser_headers(
                     prof,
                     mode=header_mode,
                     accept_language=self.accept_languages,
@@ -242,8 +245,14 @@ class AdaptivePool:
                     referer=referer,
                     content_type=content_type,
                     extra_headers=extra_pairs,
-                )
-                replace_defaults = True
+                ),
+                True,
+            )
+
+        for exit_url in exit_list:
+            prof = self.pick(host, exclude=tried_profiles)
+            tried_profiles.append(prof)
+            req_headers, replace_defaults = _build_req_headers(prof)
 
             eff_pheaders = proxy_headers
             if eff_pheaders is None and self.proxy_headers_fn is not None:
@@ -277,7 +286,53 @@ class AdaptivePool:
             if not checker(resp):
                 self.record_success(host, prof)
                 return resp
+            saw_block = True
             self.record_block(host, prof)
+
+        # 可选 HTTP/1.1 独立轨道回退：当 H2 尝试全部触发 WAF 拦截且未显式锁定 force_http1 时，
+        # 切换至 force_http1=True（JA4H 协议前缀从 *20* 变为 *11*，与 H2 封禁桶解耦）。
+        if eff_h1_fallback and force_http1 is None and saw_block:
+            h1_exits = (
+                [proxy] * self.http1_fallback_attempts
+                if proxy is not None
+                else self._pick_proxies(self.http1_fallback_attempts)
+            )
+            h1_tried: list[str] = []
+            for exit_url in h1_exits:
+                prof = self.pick(host, exclude=h1_tried)
+                h1_tried.append(prof)
+                req_headers, replace_defaults = _build_req_headers(prof)
+
+                eff_pheaders = proxy_headers
+                if eff_pheaders is None and self.proxy_headers_fn is not None:
+                    eff_pheaders = self.proxy_headers_fn(exit_url)
+
+                try:
+                    resp = self.session.request(
+                        method,
+                        url,
+                        params=params,
+                        headers=req_headers,
+                        cookies=cookies,
+                        data=data,
+                        json=json,
+                        profile=prof,
+                        session_id="",
+                        proxy=exit_url,
+                        proxy_headers=eff_pheaders,
+                        verify=eff_verify,
+                        replace_default_headers=replace_defaults,
+                        timeout=eff_timeout,
+                        allow_redirects=allow_redirects,
+                        force_http1=True,
+                    )
+                except Exception as exc:
+                    last_exc = exc
+                    continue
+
+                last_resp = resp
+                if not checker(resp):
+                    return resp
 
         if last_resp is not None:
             return last_resp
