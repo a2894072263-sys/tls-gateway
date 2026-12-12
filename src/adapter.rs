@@ -57,7 +57,12 @@ pub fn build_client(params: &ClientBuildParams) -> Result<UnderlyingClient> {
         &params.spec,
         params.skip_default_headers,
     )?;
-    let default_orig_headers = emulation.orig_headers.clone();
+    let mut default_orig_headers = emulation.orig_headers.clone();
+    if default_orig_headers.is_empty() && !emulation.headers.is_empty() {
+        for name in emulation.headers.keys() {
+            default_orig_headers.insert(name.clone());
+        }
+    }
 
     let mut builder = Client::builder()
         .emulation(emulation)

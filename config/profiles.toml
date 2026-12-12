@@ -427,7 +427,7 @@ default_headers = [
   ["sec-fetch-user", "?1"],
   ["sec-fetch-dest", "document"],
   ["accept-encoding", "gzip, deflate, br, zstd"],
-  ["accept-language", "ko-KR,ko;q=0.9,en-US;q=0.8,en;q=0.7"],
+  ["accept-language", "en-US,en;q=0.9"],
   ["priority", "u=0, i"],
 ]
 
@@ -531,14 +531,14 @@ settings_order = [
 
 [profiles.custom_safari_macos.headers]
 default_headers = [
+  ["sec-fetch-dest", "document"],
+  ["user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Safari/605.1.15"],
   ["accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"],
   ["sec-fetch-site", "none"],
-  ["accept-encoding", "gzip, deflate, br"],
   ["sec-fetch-mode", "navigate"],
-  ["user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Safari/605.1.15"],
-  ["accept-language", "ko-KR,ko;q=0.9"],
-  ["sec-fetch-dest", "document"],
+  ["accept-language", "en-US,en;q=0.9"],
   ["priority", "u=0, i"],
+  ["accept-encoding", "gzip, deflate, br"],
 ]
 
 # 10.4 魔改 Safari WebKit 对齐模板（经典曲线，JA4/JA3/H2 与真机 macOS WebKit 100% 一致）
@@ -581,14 +581,14 @@ settings_order = [
 
 [profiles.custom_safari_webkit_macos.headers]
 default_headers = [
+  ["sec-fetch-dest", "document"],
+  ["user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Safari/605.1.15"],
   ["accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"],
   ["sec-fetch-site", "none"],
-  ["accept-encoding", "gzip, deflate, br"],
   ["sec-fetch-mode", "navigate"],
-  ["user-agent", "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.4 Safari/605.1.15"],
-  ["accept-language", "ko-KR,ko;q=0.9"],
-  ["sec-fetch-dest", "document"],
+  ["accept-language", "en-US,en;q=0.9"],
   ["priority", "u=0, i"],
+  ["accept-encoding", "gzip, deflate, br"],
 ]
 
 # 10.5 魔改 Firefox 151 (macOS)：无 GREASE + 固定 17 扩展顺序 + record_size_limit(16385) + 三算法证书压缩
@@ -648,4 +648,5 @@ default_headers = [
   ["sec-fetch-site", "none"],
   ["sec-fetch-user", "?1"],
   ["priority", "u=0, i"],
+  ["te", "trailers"],
 ]
