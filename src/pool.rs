@@ -12,7 +12,7 @@ use wreq::{Uri, cookie::Jar};
 use crate::{
     adapter::{ClientBuildParams, UnderlyingClient, build_client},
     profiles::ProfileRegistry,
-    protocol::CustomFingerprintOverride,
+    protocol::{CustomFingerprintOverride, SessionCookieItem},
 };
 
 #[derive(Debug, Clone, Hash, PartialEq, Eq)]
@@ -109,6 +109,63 @@ impl SessionPool {
             added += 1;
         }
         Ok(added)
+    }
+
+    /// 导出指定 session_id 的 Cookie：传入 url 时按 RFC 6265 精确匹配，不传时返回全量未过期 Cookie。
+    pub async fn get_session_cookies(
+        &self,
+        session_id: &str,
+        url: Option<&str>,
+        include_http_only: bool,
+    ) -> Result<(Vec<SessionCookieItem>, String)> {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            bail!("session_id cannot be empty");
+        }
+        let Some(jar) = self.jars.get(sid).await else {
+            return Ok((Vec::new(), String::new()));
+        };
+
+        let raw_cookies: Vec<_> = if let Some(u) = url.filter(|s| !s.trim().is_empty()) {
+            let uri: Uri = u
+                .parse()
+                .map_err(|e| anyhow!("invalid url for cookie lookup: {u} ({e})"))?;
+            if uri.scheme().is_none() || uri.host().is_none() {
+                bail!("url must include scheme and host: {u}");
+            }
+            jar.matches(uri).collect()
+        } else {
+            jar.get_all().collect()
+        };
+
+        let mut items = Vec::with_capacity(raw_cookies.len());
+        let mut header_parts = Vec::with_capacity(raw_cookies.len());
+        for c in raw_cookies {
+            if !include_http_only && c.http_only() {
+                continue;
+            }
+            let same_site = if c.same_site_strict() {
+                Some("Strict".to_string())
+            } else if c.same_site_lax() {
+                Some("Lax".to_string())
+            } else {
+                None
+            };
+            let name = c.name().to_string();
+            let value = c.value().to_string();
+            header_parts.push(format!("{name}={value}"));
+            items.push(SessionCookieItem {
+                name,
+                value,
+                domain: c.domain().map(str::to_string),
+                path: c.path().map(str::to_string),
+                http_only: c.http_only(),
+                secure: c.secure(),
+                same_site,
+            });
+        }
+
+        Ok((items, header_parts.join("; ")))
     }
 
     /// 当 session_id 非空时命中或写入会话缓存（复用 CookieJar、H2 连接池和 TLS Session Ticket）；

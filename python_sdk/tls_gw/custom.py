@@ -38,7 +38,13 @@ class CustomTls:
     enable_signed_cert_timestamps: Optional[bool] = None
     preserve_tls13_cipher_list: Optional[bool] = None
     aes_hw_override: Optional[bool] = None
+    random_aes_hw_override: Optional[bool] = None
     record_size_limit: Optional[int] = None
+    psk_skip_session_ticket: Optional[bool] = None
+    psk_dhe_ke: Optional[bool] = None
+    renegotiation: Optional[bool] = None
+    delegated_credentials: Optional[str] = None
+    key_shares: Optional[list[str]] = None
     cert_compressors: Optional[list[str]] = None
     extension_permutation: Optional[list[int]] = None
 
@@ -99,6 +105,361 @@ class CustomFingerprint:
         if self.default_headers is not None:
             out["default_headers"] = [[str(k), str(v)] for k, v in self.default_headers]
         return out
+
+    @classmethod
+    def from_ja3(
+        cls,
+        ja3: str,
+        *,
+        base_profile: Optional[str] = "custom_chrome_pq_macos",
+        http2: Optional[CustomHttp2] = None,
+        default_headers: Optional[list[list[str]]] = None,
+        keep_extension_order: bool = True,
+    ) -> "CustomFingerprint":
+        """从原始 JA3 字符串编译 CustomFingerprint（version,ciphers,extensions,curves,ec_formats）。"""
+        parts = [p.strip() for p in ja3.strip().split(",")]
+        if len(parts) != 5:
+            raise ValueError(f"invalid JA3 string (expected 5 comma-separated fields): {ja3!r}")
+
+        def _parse_int_list(raw: str) -> list[int]:
+            return [int(x) for x in raw.split("-") if x.strip()]
+
+        ver_num = int(parts[0])
+        cipher_ids = [c for c in _parse_int_list(parts[1]) if not _is_grease(c)]
+        ext_ids = [e for e in _parse_int_list(parts[2]) if not _is_grease(e)]
+        curve_ids = [g for g in _parse_int_list(parts[3]) if not _is_grease(g)]
+
+        has_grease = any(_is_grease(x) for x in _parse_int_list(parts[1]) + _parse_int_list(parts[2]) + _parse_int_list(parts[3]))
+        has_tls13 = (43 in ext_ids) or any(c in _TLS13_CIPHER_IDS for c in cipher_ids)
+
+        tls_kwargs: dict[str, Any] = {
+            "min_tls_version": _TLS_VERSION_MAP.get(ver_num, "1.2"),
+            "max_tls_version": "1.3" if has_tls13 else _TLS_VERSION_MAP.get(ver_num, "1.2"),
+            "grease_enabled": has_grease,
+            "session_ticket": 35 in ext_ids,
+            "enable_ocsp_stapling": 5 in ext_ids,
+            "enable_signed_cert_timestamps": 18 in ext_ids,
+            "enable_ech_grease": 65037 in ext_ids,
+            "pre_shared_key": 41 in ext_ids,
+        }
+
+        ciphers = [_IANA_CIPHERS[c] for c in cipher_ids if c in _IANA_CIPHERS]
+        if ciphers:
+            tls_kwargs["cipher_list"] = ":".join(ciphers)
+            tls_kwargs["preserve_tls13_cipher_list"] = True
+
+        curves = [_IANA_GROUPS[g] for g in curve_ids if g in _IANA_GROUPS]
+        if curves:
+            tls_kwargs["curves_list"] = ":".join(curves)
+
+        if 17613 in ext_ids:
+            tls_kwargs["alps_protocols"] = ["h2"]
+            tls_kwargs["alps_use_new_codepoint"] = True
+        elif 17513 in ext_ids:
+            tls_kwargs["alps_protocols"] = ["h2"]
+            tls_kwargs["alps_use_new_codepoint"] = False
+        else:
+            tls_kwargs["alps_protocols"] = []
+
+        if 27 in ext_ids:
+            tls_kwargs["cert_compressors"] = ["brotli"]
+
+        supported_exts = [e for e in ext_ids if e in _SUPPORTED_EXT_PERMUTATION_IDS]
+        if keep_extension_order and supported_exts:
+            tls_kwargs["permute_extensions"] = False
+            tls_kwargs["extension_permutation"] = supported_exts
+
+        return cls(
+            base_profile=base_profile,
+            tls=CustomTls(**tls_kwargs),
+            http2=http2,
+            default_headers=default_headers,
+        )
+
+    @classmethod
+    def from_ja4_ro(
+        cls,
+        ja4_ro: str,
+        *,
+        base_profile: Optional[str] = "custom_chrome_pq_macos",
+        http2: Optional[CustomHttp2] = None,
+        default_headers: Optional[list[list[str]]] = None,
+    ) -> "CustomFingerprint":
+        """从 JA4_ro 原始有序串编译 CustomFingerprint（如 t13d1517h2_1301,1302,..._0000,0017,..._0403,0804,...）。"""
+        segs = ja4_ro.strip().split("_")
+        if len(segs) < 3:
+            raise ValueError(f"invalid JA4_ro string (expected >=3 '_' segments): {ja4_ro!r}")
+        head = segs[0]
+        ciphers_raw = segs[1]
+        exts_raw = segs[2]
+        sigalgs_raw = segs[3] if len(segs) >= 4 else ""
+
+        cipher_ids = [int(x, 16) for x in ciphers_raw.split(",") if x.strip()]
+        ext_ids = [int(x, 16) for x in exts_raw.split(",") if x.strip()]
+        sigalg_ids = [int(x, 16) for x in sigalgs_raw.split(",") if x.strip()]
+
+        ver_tag = head[1:3] if len(head) >= 3 else "13"
+        alpn_tag = head[-2:] if len(head) >= 10 else "h2"
+
+        tls_kwargs: dict[str, Any] = {
+            "min_tls_version": "1.2",
+            "max_tls_version": {"13": "1.3", "12": "1.2", "11": "1.1", "10": "1.0"}.get(ver_tag, "1.3"),
+            "alpn_protocols": ["h2", "http/1.1"] if alpn_tag == "h2" else (["http/1.1"] if alpn_tag == "h1" else ["h2", "http/1.1"]),
+            "session_ticket": 35 in ext_ids,
+            "enable_ocsp_stapling": 5 in ext_ids,
+            "enable_signed_cert_timestamps": 18 in ext_ids,
+            "enable_ech_grease": 65037 in ext_ids,
+            "pre_shared_key": 41 in ext_ids,
+        }
+
+        ciphers = [_IANA_CIPHERS[c] for c in cipher_ids if c in _IANA_CIPHERS]
+        if ciphers:
+            tls_kwargs["cipher_list"] = ":".join(ciphers)
+            tls_kwargs["preserve_tls13_cipher_list"] = True
+
+        sigalgs = [_IANA_SIGALGS[s] for s in sigalg_ids if s in _IANA_SIGALGS]
+        if sigalgs:
+            tls_kwargs["sigalgs_list"] = ":".join(sigalgs)
+
+        if 17613 in ext_ids:
+            tls_kwargs["alps_protocols"] = ["h2"]
+            tls_kwargs["alps_use_new_codepoint"] = True
+        elif 17513 in ext_ids:
+            tls_kwargs["alps_protocols"] = ["h2"]
+            tls_kwargs["alps_use_new_codepoint"] = False
+
+        if 27 in ext_ids:
+            tls_kwargs["cert_compressors"] = ["brotli"]
+
+        supported_exts = [e for e in ext_ids if e in _SUPPORTED_EXT_PERMUTATION_IDS]
+        if supported_exts:
+            tls_kwargs["permute_extensions"] = False
+            tls_kwargs["extension_permutation"] = supported_exts
+
+        return cls(
+            base_profile=base_profile,
+            tls=CustomTls(**tls_kwargs),
+            http2=http2,
+            default_headers=default_headers,
+        )
+
+    @classmethod
+    def from_client_hello_hex(
+        cls,
+        raw_hex: str,
+        *,
+        base_profile: Optional[str] = "custom_chrome_pq_macos",
+        http2: Optional[CustomHttp2] = None,
+        default_headers: Optional[list[list[str]]] = None,
+    ) -> "CustomFingerprint":
+        """直接解析 TLS Record 或 Handshake ClientHello 十六进制字节流并编译为 CustomFingerprint。"""
+        data = bytes.fromhex("".join(raw_hex.split()))
+        if len(data) < 42:
+            raise ValueError("ClientHello payload too short")
+        off = 0
+        # 跳过 5 字节 TLS Record 头 (0x16 = Handshake)
+        if data[0] == 0x16 and len(data) > 9 and data[5] == 0x01:
+            off = 5
+        if data[off] != 0x01:
+            raise ValueError(f"expected HandshakeType=ClientHello(0x01), got 0x{data[off]:02x}")
+        off += 4  # type(1) + len(3)
+        legacy_ver = int.from_bytes(data[off:off + 2], "big")
+        off += 2 + 32  # version + random
+        sid_len = data[off]
+        off += 1 + sid_len
+        cs_len = int.from_bytes(data[off:off + 2], "big")
+        off += 2
+        raw_ciphers = [int.from_bytes(data[off + i:off + i + 2], "big") for i in range(0, cs_len, 2)]
+        off += cs_len
+        comp_len = data[off]
+        off += 1 + comp_len
+
+        raw_exts: list[tuple[int, bytes]] = []
+        if off + 2 <= len(data):
+            exts_total = int.from_bytes(data[off:off + 2], "big")
+            off += 2
+            end = min(len(data), off + exts_total)
+            while off + 4 <= end:
+                etype = int.from_bytes(data[off:off + 2], "big")
+                elen = int.from_bytes(data[off + 2:off + 4], "big")
+                off += 4
+                raw_exts.append((etype, data[off:off + elen]))
+                off += elen
+
+        ext_ids = [e for e, _ in raw_exts if not _is_grease(e)]
+        cipher_ids = [c for c in raw_ciphers if not _is_grease(c)]
+        has_grease = any(_is_grease(c) for c in raw_ciphers) or any(_is_grease(e) for e, _ in raw_exts)
+
+        curves: list[str] = []
+        sigalgs: list[str] = []
+        alpns: list[str] = []
+        key_shares: list[str] = []
+        cert_comps: list[str] = []
+        record_size_limit: Optional[int] = None
+        max_ver = _TLS_VERSION_MAP.get(legacy_ver, "1.2")
+
+        for etype, body in raw_exts:
+            if etype == 10 and len(body) >= 2:  # supported_groups
+                glen = int.from_bytes(body[:2], "big")
+                for i in range(2, min(len(body), 2 + glen), 2):
+                    gid = int.from_bytes(body[i:i + 2], "big")
+                    if not _is_grease(gid) and gid in _IANA_GROUPS:
+                        curves.append(_IANA_GROUPS[gid])
+            elif etype == 13 and len(body) >= 2:  # signature_algorithms
+                slen = int.from_bytes(body[:2], "big")
+                for i in range(2, min(len(body), 2 + slen), 2):
+                    sid = int.from_bytes(body[i:i + 2], "big")
+                    if sid in _IANA_SIGALGS:
+                        sigalgs.append(_IANA_SIGALGS[sid])
+            elif etype == 16 and len(body) >= 2:  # ALPN
+                alen = int.from_bytes(body[:2], "big")
+                p = 2
+                aend = min(len(body), 2 + alen)
+                while p < aend:
+                    n = body[p]
+                    p += 1
+                    proto = body[p:p + n].decode("ascii", errors="ignore")
+                    p += n
+                    if proto in ("h2", "http/1.1", "h3"):
+                        alpns.append(proto)
+            elif etype == 27 and len(body) >= 1:  # compress_certificate
+                clen = body[0]
+                for i in range(1, min(len(body), 1 + clen), 2):
+                    alg = int.from_bytes(body[i:i + 2], "big")
+                    if alg == 1:
+                        cert_comps.append("zlib")
+                    elif alg == 2:
+                        cert_comps.append("brotli")
+                    elif alg == 3:
+                        cert_comps.append("zstd")
+            elif etype == 28 and len(body) == 2:  # record_size_limit
+                record_size_limit = int.from_bytes(body, "big")
+            elif etype == 43 and len(body) >= 1:  # supported_versions
+                vlen = body[0]
+                for i in range(1, min(len(body), 1 + vlen), 2):
+                    v = int.from_bytes(body[i:i + 2], "big")
+                    if v == 0x0304:
+                        max_ver = "1.3"
+            elif etype == 51 and len(body) >= 2:  # key_share
+                klen = int.from_bytes(body[:2], "big")
+                p = 2
+                kend = min(len(body), 2 + klen)
+                while p + 4 <= kend:
+                    gid = int.from_bytes(body[p:p + 2], "big")
+                    ksize = int.from_bytes(body[p + 2:p + 4], "big")
+                    p += 4 + ksize
+                    if not _is_grease(gid) and gid in _IANA_GROUPS:
+                        key_shares.append(_IANA_GROUPS[gid])
+
+        tls_kwargs: dict[str, Any] = {
+            "min_tls_version": "1.2",
+            "max_tls_version": max_ver,
+            "grease_enabled": has_grease,
+            "session_ticket": 35 in ext_ids,
+            "enable_ocsp_stapling": 5 in ext_ids,
+            "enable_signed_cert_timestamps": 18 in ext_ids,
+            "enable_ech_grease": 65037 in ext_ids,
+            "pre_shared_key": 41 in ext_ids,
+        }
+        ciphers = [_IANA_CIPHERS[c] for c in cipher_ids if c in _IANA_CIPHERS]
+        if ciphers:
+            tls_kwargs["cipher_list"] = ":".join(ciphers)
+            tls_kwargs["preserve_tls13_cipher_list"] = True
+        if curves:
+            tls_kwargs["curves_list"] = ":".join(curves)
+        if sigalgs:
+            tls_kwargs["sigalgs_list"] = ":".join(sigalgs)
+        if alpns:
+            tls_kwargs["alpn_protocols"] = alpns
+        if cert_comps:
+            tls_kwargs["cert_compressors"] = cert_comps
+        if record_size_limit is not None:
+            tls_kwargs["record_size_limit"] = record_size_limit
+        if key_shares:
+            tls_kwargs["key_shares"] = key_shares
+        if 17613 in ext_ids:
+            tls_kwargs["alps_protocols"] = ["h2"]
+            tls_kwargs["alps_use_new_codepoint"] = True
+        elif 17513 in ext_ids:
+            tls_kwargs["alps_protocols"] = ["h2"]
+            tls_kwargs["alps_use_new_codepoint"] = False
+        supported_exts = [e for e in ext_ids if e in _SUPPORTED_EXT_PERMUTATION_IDS]
+        if supported_exts:
+            tls_kwargs["permute_extensions"] = False
+            tls_kwargs["extension_permutation"] = supported_exts
+
+        return cls(
+            base_profile=base_profile,
+            tls=CustomTls(**tls_kwargs),
+            http2=http2,
+            default_headers=default_headers,
+        )
+
+
+def _is_grease(val: int) -> bool:
+    return (val & 0x0F0F) == 0x0A0A and ((val >> 8) == (val & 0xFF))
+
+
+_TLS_VERSION_MAP: dict[int, str] = {
+    0x0301: "1.0",
+    0x0302: "1.1",
+    0x0303: "1.2",
+    0x0304: "1.3",
+}
+
+_TLS13_CIPHER_IDS: frozenset[int] = frozenset({0x1301, 0x1302, 0x1303, 0x1304, 0x1305})
+
+_IANA_CIPHERS: dict[int, str] = {
+    0x1301: "TLS_AES_128_GCM_SHA256",
+    0x1302: "TLS_AES_256_GCM_SHA384",
+    0x1303: "TLS_CHACHA20_POLY1305_SHA256",
+    0xC02B: "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256",
+    0xC02F: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256",
+    0xC02C: "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384",
+    0xC030: "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384",
+    0xCCA9: "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256",
+    0xCCA8: "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256",
+    0xC013: "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA",
+    0xC014: "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA",
+    0xC009: "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA",
+    0xC00A: "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA",
+    0x009C: "TLS_RSA_WITH_AES_128_GCM_SHA256",
+    0x009D: "TLS_RSA_WITH_AES_256_GCM_SHA384",
+    0x002F: "TLS_RSA_WITH_AES_128_CBC_SHA",
+    0x0035: "TLS_RSA_WITH_AES_256_CBC_SHA",
+    0x000A: "TLS_RSA_WITH_3DES_EDE_CBC_SHA",
+}
+
+_IANA_GROUPS: dict[int, str] = {
+    23: "P-256",
+    24: "P-384",
+    25: "P-521",
+    29: "X25519",
+    514: "MLKEM1024",
+    4588: "X25519MLKEM768",
+    25497: "X25519Kyber768Draft00",
+    25498: "P256Kyber768Draft00",
+}
+
+_IANA_SIGALGS: dict[int, str] = {
+    0x0403: "ecdsa_secp256r1_sha256",
+    0x0503: "ecdsa_secp384r1_sha384",
+    0x0603: "ecdsa_secp521r1_sha512",
+    0x0804: "rsa_pss_rsae_sha256",
+    0x0805: "rsa_pss_rsae_sha384",
+    0x0806: "rsa_pss_rsae_sha512",
+    0x0401: "rsa_pkcs1_sha256",
+    0x0501: "rsa_pkcs1_sha384",
+    0x0601: "rsa_pkcs1_sha512",
+    0x0201: "rsa_pkcs1_sha1",
+    0x0203: "ecdsa_sha1",
+    0x0807: "ed25519",
+}
+
+_SUPPORTED_EXT_PERMUTATION_IDS: frozenset[int] = frozenset({
+    0, 5, 10, 11, 13, 14, 16, 18, 21, 23, 27, 28, 34, 35,
+    41, 42, 43, 44, 45, 47, 50, 51, 17513, 17613, 65037, 65281,
+})
 
 
 CustomFingerprintInput = Union[CustomFingerprint, Mapping[str, Any], Literal["random"]]

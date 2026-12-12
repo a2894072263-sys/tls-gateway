@@ -16,9 +16,10 @@ use wreq::{
     },
     redirect,
     tls::{
-        AlpnProtocol, AlpsProtocol, ExtensionType, TlsOptions, TlsVersion,
+        AlpnProtocol, AlpsProtocol, ExtensionType, KeyShare, TlsOptions, TlsVersion,
         compress::CertificateCompressor,
     },
+    ws::WebSocket as UpstreamWebSocket,
 };
 use wreq_util::{
     Emulation as PresetEmulation, Platform, Profile,
@@ -324,8 +325,30 @@ fn build_custom_tls(spec: &CustomTlsSpec) -> Result<TlsOptions> {
     if let Some(aes_hw) = spec.aes_hw_override {
         builder = builder.aes_hw_override(aes_hw);
     }
+    if let Some(rand_aes) = spec.random_aes_hw_override {
+        builder = builder.random_aes_hw_override(rand_aes);
+    }
     if let Some(limit) = spec.record_size_limit {
         builder = builder.record_size_limit(limit);
+    }
+    if let Some(skip_ticket) = spec.psk_skip_session_ticket {
+        builder = builder.psk_skip_session_ticket(skip_ticket);
+    }
+    if let Some(dhe_ke) = spec.psk_dhe_ke {
+        builder = builder.psk_dhe_ke(dhe_ke);
+    }
+    if let Some(reneg) = spec.renegotiation {
+        builder = builder.renegotiation(reneg);
+    }
+    if let Some(dc) = &spec.delegated_credentials {
+        builder = builder.delegated_credentials(dc.clone());
+    }
+    if !spec.key_shares.is_empty() {
+        let mut shares = Vec::with_capacity(spec.key_shares.len());
+        for ks in &spec.key_shares {
+            shares.push(parse_key_share(ks)?);
+        }
+        builder = builder.key_shares(shares);
     }
     if !spec.cert_compressors.is_empty() {
         let mut comps: Vec<&'static dyn CertificateCompressor> =
@@ -593,6 +616,63 @@ fn parse_extension_type(id: u16) -> Result<ExtensionType> {
         65281 => Ok(ExtensionType::RENEGOTIATE),
         other => Err(anyhow!("unsupported TLS extension id in permutation: {other}")),
     }
+}
+
+fn parse_key_share(s: &str) -> Result<KeyShare> {
+    match s.trim().to_ascii_uppercase().replace('-', "_").as_str() {
+        "P256" | "P_256" | "SECP256R1" | "23" => Ok(KeyShare::P256),
+        "P384" | "P_384" | "SECP384R1" | "24" => Ok(KeyShare::P384),
+        "P521" | "P_521" | "SECP521R1" | "25" => Ok(KeyShare::P521),
+        "X25519" | "29" => Ok(KeyShare::X25519),
+        "X25519MLKEM768" | "X25519_MLKEM768" | "4588" => Ok(KeyShare::X25519_MLKEM768),
+        "X25519KYBER768" | "X25519_KYBER768_DRAFT00" | "25497" => {
+            Ok(KeyShare::X25519_KYBER768_DRAFT00)
+        }
+        "P256KYBER768" | "P256_KYBER768_DRAFT00" | "25498" => Ok(KeyShare::P256_KYBER768_DRAFT00),
+        "MLKEM1024" | "ML_KEM_1024" | "514" => Ok(KeyShare::MLKEM1024),
+        other => Err(anyhow!("unsupported TLS key_share group: {other}")),
+    }
+}
+
+pub async fn open_upstream_ws(
+    client: &UnderlyingClient,
+    url: &str,
+    headers: &[[String; 2]],
+    protocols: &[String],
+    replace_default_headers: bool,
+) -> Result<UpstreamWebSocket> {
+    let mut wb = client.client.websocket(url);
+    if !protocols.is_empty() {
+        wb = wb.protocols(protocols.to_vec());
+    }
+    if replace_default_headers {
+        wb = wb.default_headers(false);
+        if !headers.is_empty() {
+            let (hmap, orig) = parse_ordered_headers(headers)?;
+            wb = wb.headers(hmap).orig_headers(orig);
+        } else {
+            wb = wb.orig_headers(OrigHeaderMap::new());
+        }
+    } else if !headers.is_empty() {
+        let mut merged_orig = client.default_orig_headers.clone();
+        for [k, v] in headers {
+            let name = HeaderName::from_bytes(k.as_bytes())
+                .with_context(|| format!("invalid ws header name: {k}"))?;
+            let val = HeaderValue::from_str(v)
+                .with_context(|| format!("invalid ws header value for {k}"))?;
+            wb = wb.header(name.clone(), val);
+            if !merged_orig.iter().any(|(existing, _)| existing == &name) {
+                merged_orig.insert(k.clone());
+            }
+        }
+        if !merged_orig.is_empty() {
+            wb = wb.orig_headers(merged_orig);
+        }
+    }
+    let resp = wb.send().await.context("upstream websocket handshake failed")?;
+    resp.into_websocket()
+        .await
+        .context("failed to upgrade upstream websocket connection")
 }
 
 fn format_version(v: Version) -> String {

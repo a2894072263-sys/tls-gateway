@@ -79,7 +79,19 @@ pub struct CustomTlsSpec {
     #[serde(default)]
     pub aes_hw_override: Option<bool>,
     #[serde(default)]
+    pub random_aes_hw_override: Option<bool>,
+    #[serde(default)]
     pub record_size_limit: Option<u16>,
+    #[serde(default)]
+    pub psk_skip_session_ticket: Option<bool>,
+    #[serde(default)]
+    pub psk_dhe_ke: Option<bool>,
+    #[serde(default)]
+    pub renegotiation: Option<bool>,
+    #[serde(default)]
+    pub delegated_credentials: Option<String>,
+    #[serde(default)]
+    pub key_shares: Vec<String>,
     #[serde(default)]
     pub cert_compressors: Vec<String>,
     /// 可选：按 IANA 扩展 ID 固定扩展顺序（与 permute_extensions = true 互斥）
@@ -198,7 +210,13 @@ impl ProfileRegistry {
                     enable_signed_cert_timestamps: true,
                     preserve_tls13_cipher_list: None,
                     aes_hw_override: None,
+                    random_aes_hw_override: None,
                     record_size_limit: None,
+                    psk_skip_session_ticket: None,
+                    psk_dhe_ke: None,
+                    renegotiation: None,
+                    delegated_credentials: None,
+                    key_shares: Vec::new(),
                     cert_compressors: Vec::new(),
                     extension_permutation: Vec::new(),
                 },
@@ -363,8 +381,26 @@ fn apply_tls_patch(dst: &mut CustomTlsSpec, patch: &PartialTlsSpec) {
     if let Some(v) = patch.aes_hw_override {
         dst.aes_hw_override = Some(v);
     }
+    if let Some(v) = patch.random_aes_hw_override {
+        dst.random_aes_hw_override = Some(v);
+    }
     if let Some(v) = patch.record_size_limit {
         dst.record_size_limit = Some(v);
+    }
+    if let Some(v) = patch.psk_skip_session_ticket {
+        dst.psk_skip_session_ticket = Some(v);
+    }
+    if let Some(v) = patch.psk_dhe_ke {
+        dst.psk_dhe_ke = Some(v);
+    }
+    if let Some(v) = patch.renegotiation {
+        dst.renegotiation = Some(v);
+    }
+    if let Some(v) = &patch.delegated_credentials {
+        dst.delegated_credentials = Some(v.clone());
+    }
+    if let Some(v) = &patch.key_shares {
+        dst.key_shares = v.clone();
     }
     if let Some(v) = &patch.cert_compressors {
         dst.cert_compressors = v.clone();

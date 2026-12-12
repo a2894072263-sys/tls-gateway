@@ -20,7 +20,13 @@ pub struct PartialTlsSpec {
     pub enable_signed_cert_timestamps: Option<bool>,
     pub preserve_tls13_cipher_list: Option<bool>,
     pub aes_hw_override: Option<bool>,
+    pub random_aes_hw_override: Option<bool>,
     pub record_size_limit: Option<u16>,
+    pub psk_skip_session_ticket: Option<bool>,
+    pub psk_dhe_ke: Option<bool>,
+    pub renegotiation: Option<bool>,
+    pub delegated_credentials: Option<String>,
+    pub key_shares: Option<Vec<String>>,
     pub cert_compressors: Option<Vec<String>>,
     pub extension_permutation: Option<Vec<u16>>,
 }
@@ -184,4 +190,54 @@ pub struct SetSessionCookiesRequest {
 pub struct SetSessionCookiesResponse {
     pub session_id: String,
     pub added: usize,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GetSessionCookiesQuery {
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub include_http_only: Option<bool>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SessionCookieItem {
+    pub name: String,
+    pub value: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub domain: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    pub http_only: bool,
+    pub secure: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub same_site: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GetSessionCookiesResponse {
+    pub session_id: String,
+    pub cookies: Vec<SessionCookieItem>,
+    pub cookie_header: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct WsProxyQuery {
+    pub url: String,
+    #[serde(default)]
+    pub session_id: Option<String>,
+    #[serde(default)]
+    pub profile: Option<String>,
+    #[serde(default)]
+    pub proxy: Option<String>,
+    #[serde(default)]
+    pub verify: Option<bool>,
+    #[serde(default)]
+    pub headers_b64: Option<String>,
+    #[serde(default)]
+    pub protocols: Option<String>,
+    #[serde(default)]
+    pub custom_fp_b64: Option<String>,
+    #[serde(default)]
+    pub replace_default_headers: Option<bool>,
 }

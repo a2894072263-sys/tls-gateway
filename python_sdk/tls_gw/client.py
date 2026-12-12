@@ -14,7 +14,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Optional, Union
+from typing import Any, Iterable, Mapping, Optional, Sequence, Union
 from urllib.parse import urlencode, urlsplit, urlunsplit
 
 import httpx
@@ -553,6 +553,67 @@ class Session:
         r.raise_for_status()
         return r.json()
 
+    def get_session_cookies(
+        self,
+        url: Optional[str] = None,
+        *,
+        include_http_only: bool = True,
+        session_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        sid = (self.session_id if session_id is None else session_id).strip()
+        if not sid:
+            raise ValueError("session_id cannot be empty when reading session cookies")
+        params: dict[str, Any] = {"include_http_only": "true" if include_http_only else "false"}
+        if url:
+            params["url"] = url
+        r = self._client.get(
+            f"{self.gateway_url}/v1/sessions/{sid}/cookies",
+            params=params,
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def ws_proxy_url(
+        self,
+        target_url: str,
+        *,
+        session_id: Optional[str] = None,
+        profile: Optional[ProfileInput] = None,
+        custom_fp: Optional[CustomFingerprintInput] = None,
+        headers: Optional[HeadersInput] = None,
+        protocols: Optional[Sequence[str]] = None,
+        proxy: Optional[str] = None,
+        verify: Optional[bool] = None,
+        replace_default_headers: bool = False,
+    ) -> str:
+        base = self.gateway_url.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
+        q: dict[str, str] = {"url": target_url}
+        sid = (self.session_id if session_id is None else session_id).strip()
+        if sid:
+            q["session_id"] = sid
+        prof = str(self.profile if profile is None else profile)
+        if prof:
+            q["profile"] = prof
+        eff_proxy = self.proxy if proxy is None else proxy
+        if eff_proxy:
+            q["proxy"] = eff_proxy
+        eff_verify = self.verify if verify is None else verify
+        if not eff_verify:
+            q["verify"] = "false"
+        if replace_default_headers:
+            q["replace_default_headers"] = "true"
+        if protocols:
+            q["protocols"] = ",".join(str(p) for p in protocols)
+        if headers:
+            raw_items = headers.items() if isinstance(headers, Mapping) else headers
+            pairs = [[str(k), str(v)] for k, v in raw_items]
+            q["headers_b64"] = base64.b64encode(json.dumps(pairs).encode("utf-8")).decode("ascii")
+        eff_fp = self.custom_fp if custom_fp is None else custom_fp
+        norm_fp = normalize_custom_fp(eff_fp)
+        if norm_fp is not None:
+            q["custom_fp_b64"] = base64.b64encode(json.dumps(norm_fp).encode("utf-8")).decode("ascii")
+        return f"{base}/v1/ws?{urlencode(q)}"
+
     def request(
         self,
         method: str,
@@ -809,6 +870,67 @@ class AsyncSession:
         )
         r.raise_for_status()
         return r.json()
+
+    async def get_session_cookies(
+        self,
+        url: Optional[str] = None,
+        *,
+        include_http_only: bool = True,
+        session_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        sid = (self.session_id if session_id is None else session_id).strip()
+        if not sid:
+            raise ValueError("session_id cannot be empty when reading session cookies")
+        params: dict[str, Any] = {"include_http_only": "true" if include_http_only else "false"}
+        if url:
+            params["url"] = url
+        r = await self._client.get(
+            f"{self.gateway_url}/v1/sessions/{sid}/cookies",
+            params=params,
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def ws_proxy_url(
+        self,
+        target_url: str,
+        *,
+        session_id: Optional[str] = None,
+        profile: Optional[ProfileInput] = None,
+        custom_fp: Optional[CustomFingerprintInput] = None,
+        headers: Optional[HeadersInput] = None,
+        protocols: Optional[Sequence[str]] = None,
+        proxy: Optional[str] = None,
+        verify: Optional[bool] = None,
+        replace_default_headers: bool = False,
+    ) -> str:
+        base = self.gateway_url.replace("https://", "wss://", 1).replace("http://", "ws://", 1)
+        q: dict[str, str] = {"url": target_url}
+        sid = (self.session_id if session_id is None else session_id).strip()
+        if sid:
+            q["session_id"] = sid
+        prof = str(self.profile if profile is None else profile)
+        if prof:
+            q["profile"] = prof
+        eff_proxy = self.proxy if proxy is None else proxy
+        if eff_proxy:
+            q["proxy"] = eff_proxy
+        eff_verify = self.verify if verify is None else verify
+        if not eff_verify:
+            q["verify"] = "false"
+        if replace_default_headers:
+            q["replace_default_headers"] = "true"
+        if protocols:
+            q["protocols"] = ",".join(str(p) for p in protocols)
+        if headers:
+            raw_items = headers.items() if isinstance(headers, Mapping) else headers
+            pairs = [[str(k), str(v)] for k, v in raw_items]
+            q["headers_b64"] = base64.b64encode(json.dumps(pairs).encode("utf-8")).decode("ascii")
+        eff_fp = self.custom_fp if custom_fp is None else custom_fp
+        norm_fp = normalize_custom_fp(eff_fp)
+        if norm_fp is not None:
+            q["custom_fp_b64"] = base64.b64encode(json.dumps(norm_fp).encode("utf-8")).decode("ascii")
+        return f"{base}/v1/ws?{urlencode(q)}"
 
     async def request(
         self,

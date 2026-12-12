@@ -1,13 +1,14 @@
 [package]
 name = "tls-gateway"
-version = "0.3.2"
+version = "0.4.0"
 edition = "2024"
 description = "High-concurrency BoringSSL + HTTP/2 fingerprint gateway built on wreq"
 
 [dependencies]
-wreq = { version = "=6.0.0-rc.31", features = ["cookies", "gzip", "brotli", "deflate", "zstd", "socks", "json", "tracing"] }
+wreq = { version = "=6.0.0-rc.31", features = ["cookies", "gzip", "brotli", "deflate", "zstd", "socks", "json", "tracing", "ws"] }
 wreq-util = { version = "=3.0.0-rc.14", features = ["emulation", "emulation-serde", "emulation-compression"] }
-axum = "0.8"
+axum = { version = "0.8", features = ["ws"] }
+futures-util = "0.3"
 tokio = { version = "1", features = ["full"] }
 moka = { version = "0.12", features = ["future"] }
 serde = { version = "1", features = ["derive"] }
