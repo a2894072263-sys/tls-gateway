@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import random as _random
+import time as _time
 from dataclasses import asdict, dataclass
 from typing import Any, Literal, Mapping, Optional, Sequence, TypeVar, Union
 
@@ -613,6 +614,74 @@ def build_browser_headers(
                 headers.append((ek, ev))
 
     return headers
+
+
+def _rand_hex(rng: _random.Random, length: int) -> str:
+    return f"{rng.getrandbits(length * 4):0{length}x}"
+
+
+def _rand_uuid4(rng: _random.Random) -> str:
+    bits = rng.getrandbits(128)
+    bits = (bits & ~(0xF << 76)) | (0x4 << 76)
+    bits = (bits & ~(0x3 << 62)) | (0x2 << 62)
+    h = f"{bits:032x}"
+    return f"{h[:8]}-{h[8:12]}-{h[12:16]}-{h[16:20]}-{h[20:]}"
+
+
+def random_analytics_cookies(
+    *,
+    min_count: int = 3,
+    max_count: int = 6,
+    extra: Optional[Mapping[str, str]] = None,
+    seed: Optional[int] = None,
+) -> dict[str, str]:
+    """生成高熵随机化的全球通用前端分析 Cookie 子集，用于按需打散 JA4H-c（Cookie 名称集合哈希）。
+
+    - 仅使用全球商业站点普遍挂载的公开第三方分析 Cookie 名称（GA4 / Meta / Google Ads /
+      Clarity / TikTok / Pinterest / Bing / Criteo / Hotjar / Snap / Reddit 等），不耦合任何单站业务。
+    - 默认不自动启用；仅在遭遇按 JA4H-c（如空 Cookie 或单一固定 Cookie）聚合封禁的站点时按需调用，
+      或作为 cookies_factory 传入 AdaptivePool / IdentityPool。
+    - extra：可选附加站点自身所需的 Cookie（同名时以 extra 为准）。
+    """
+    rng = _random.Random(seed)
+    ts = int(_time.time()) - rng.randint(60, 86400 * 30)
+    ri = rng.randint
+    ga_id = rng.choice(("G4K9M2P7", "X8N3Q5W1", "R2T7V4L9", "H6B1C8D3"))
+    hj_id = ri(1000000, 9999999)
+
+    pool: tuple[tuple[str, Any], ...] = (
+        ("_ga", lambda: f"GA1.1.{ri(100000000, 1999999999)}.{ts}"),
+        ("_gid", lambda: f"GA1.2.{ri(100000000, 1999999999)}.{ts}"),
+        (f"_ga_{ga_id}", lambda: f"GS1.1.{ts}.{ri(1, 15)}.1.{ts + ri(5, 300)}.0.0.0"),
+        ("_fbp", lambda: f"fb.1.{ts * 1000}.{ri(1000000000, 9999999999)}"),
+        ("_fbc", lambda: f"fb.1.{ts * 1000}.IwAR{_rand_hex(rng, 14)}"),
+        ("_gcl_au", lambda: f"1.1.{ri(100000000, 1999999999)}.{ts}"),
+        ("_tt_enable_cookie", lambda: "1"),
+        ("_ttp", lambda: _rand_hex(rng, 22)),
+        ("_clck", lambda: f"{_rand_hex(rng, 7)}%7C2%7Cf{ri(10, 99)}%7C0%7C{ri(1500, 2200)}"),
+        ("_clsk", lambda: f"{_rand_hex(rng, 7)}%7C{ts * 1000}%7C{ri(1, 9)}%7C1%7C"),
+        ("_pin_unauth", lambda: f"dWlkPU{_rand_hex(rng, 16)}"),
+        ("_scid", lambda: _rand_uuid4(rng)),
+        ("_scid_r", lambda: _rand_uuid4(rng)),
+        ("_uetsid", lambda: _rand_hex(rng, 32)),
+        ("_uetvid", lambda: _rand_hex(rng, 32)),
+        ("cto_bundle", lambda: _rand_hex(rng, 28)),
+        (f"_hjSessionUser_{hj_id}", lambda: _rand_hex(rng, 24)),
+        (f"_hjSession_{hj_id}", lambda: _rand_hex(rng, 24)),
+        ("_ym_uid", lambda: f"{ts}{ri(100000000, 999999999)}"),
+        ("_ym_d", lambda: str(ts)),
+        ("_rdt_uuid", lambda: f"{ts * 1000}.{_rand_uuid4(rng)}"),
+    )
+
+    lo = max(1, min(min_count, len(pool)))
+    hi = max(lo, min(max_count, len(pool)))
+    cookies: dict[str, str] = {}
+    for name, fn in rng.sample(pool, rng.randint(lo, hi)):
+        cookies[name] = fn()
+    if extra:
+        for k, v in extra.items():
+            cookies[str(k)] = str(v)
+    return cookies
 
 
 def normalize_custom_fp(custom_fp: Optional[CustomFingerprintInput]) -> Optional[dict[str, Any]]:

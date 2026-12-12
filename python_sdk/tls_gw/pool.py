@@ -72,6 +72,21 @@ def _host_key(url: str) -> str:
     return (parts.hostname or url).lower()
 
 
+def _merge_cookies(
+    base_cookies: Optional[Mapping[str, str]],
+    req_cookies: Optional[Union[Mapping[str, str], str]],
+) -> Optional[Union[Mapping[str, str], str]]:
+    if not base_cookies:
+        return req_cookies
+    if isinstance(req_cookies, str):
+        return req_cookies
+    merged: dict[str, str] = {str(k): str(v) for k, v in base_cookies.items()}
+    if req_cookies:
+        for k, v in req_cookies.items():
+            merged[str(k)] = str(v)
+    return merged
+
+
 class AdaptivePool:
     """按目标域名自动追踪 Profile 健康度与指数冷却熔断的通用请求池。"""
 
@@ -90,6 +105,7 @@ class AdaptivePool:
         per_host_isolation: bool = True,
         http1_fallback: bool = False,
         http1_fallback_attempts: int = 2,
+        cookies_factory: Optional[Callable[[], Mapping[str, str]]] = None,
     ) -> None:
         if not profiles:
             raise ValueError("profiles cannot be empty")
@@ -106,6 +122,7 @@ class AdaptivePool:
         self.per_host_isolation = per_host_isolation
         self.http1_fallback = bool(http1_fallback)
         self.http1_fallback_attempts = max(1, int(http1_fallback_attempts))
+        self.cookies_factory = cookies_factory
         self._lock = threading.Lock()
         # host -> profile -> {blocks, cooldown_until, ok_count, fail_count}
         self._state: dict[str, dict[str, dict[str, Any]]] = {}
@@ -257,6 +274,11 @@ class AdaptivePool:
             eff_pheaders = proxy_headers
             if eff_pheaders is None and self.proxy_headers_fn is not None:
                 eff_pheaders = self.proxy_headers_fn(exit_url)
+            eff_cookies = (
+                _merge_cookies(self.cookies_factory(), cookies)
+                if self.cookies_factory is not None
+                else cookies
+            )
 
             try:
                 resp = self.session.request(
@@ -264,7 +286,7 @@ class AdaptivePool:
                     url,
                     params=params,
                     headers=req_headers,
-                    cookies=cookies,
+                    cookies=eff_cookies,
                     data=data,
                     json=json,
                     profile=prof,
@@ -306,6 +328,11 @@ class AdaptivePool:
                 eff_pheaders = proxy_headers
                 if eff_pheaders is None and self.proxy_headers_fn is not None:
                     eff_pheaders = self.proxy_headers_fn(exit_url)
+                eff_cookies = (
+                    _merge_cookies(self.cookies_factory(), cookies)
+                    if self.cookies_factory is not None
+                    else cookies
+                )
 
                 try:
                     resp = self.session.request(
@@ -313,7 +340,7 @@ class AdaptivePool:
                         url,
                         params=params,
                         headers=req_headers,
-                        cookies=cookies,
+                        cookies=eff_cookies,
                         data=data,
                         json=json,
                         profile=prof,
@@ -366,6 +393,7 @@ class BrowserIdentity:
     proxy: Optional[str] = None
     proxy_headers: Optional[HeadersInput] = None
     custom_fp: Optional[CustomFingerprintInput] = None
+    base_cookies: Optional[dict[str, str]] = None
     created_at: float = field(default_factory=time.time)
     request_count: int = 0
     _pool: Optional["IdentityPool"] = field(default=None, repr=False, compare=False)
@@ -410,12 +438,13 @@ class BrowserIdentity:
             replace_defaults = True
 
         self.request_count += 1
+        eff_cookies = _merge_cookies(self.base_cookies, cookies)
         return self._pool.session.request(
             method,
             url,
             params=params,
             headers=req_headers,
-            cookies=cookies,
+            cookies=eff_cookies,
             data=data,
             json=json,
             profile=self.profile,
@@ -457,6 +486,7 @@ class IdentityPool:
         ttl_secs: float = 300.0,
         verify: bool = True,
         timeout: float = 15.0,
+        cookies_factory: Optional[Callable[[], Mapping[str, str]]] = None,
     ) -> None:
         if size < 1:
             raise ValueError("size must be >= 1")
@@ -473,6 +503,7 @@ class IdentityPool:
         self.ttl_secs = ttl_secs
         self.verify = verify
         self.timeout = timeout
+        self.cookies_factory = cookies_factory
         self._lock = threading.Lock()
         self._identities: list[BrowserIdentity] = [self._spawn() for _ in range(size)]
         self._cursor = 0
@@ -480,12 +511,18 @@ class IdentityPool:
     def _spawn(self) -> BrowserIdentity:
         proxy = random.choice(self.proxies)
         pheaders = self.proxy_headers_fn(proxy) if self.proxy_headers_fn is not None else None
+        base_cookies = (
+            {str(k): str(v) for k, v in self.cookies_factory().items()}
+            if self.cookies_factory is not None
+            else None
+        )
         return BrowserIdentity(
             session_id=f"id_{uuid.uuid4().hex[:14]}",
             profile=random.choice(self.profiles),
             accept_language=random.choice(self.accept_languages),
             proxy=proxy,
             proxy_headers=pheaders,
+            base_cookies=base_cookies,
             _pool=self,
         )
 

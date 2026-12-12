@@ -32,6 +32,7 @@ from .custom import (
     CustomTls,
     HeaderMode,
     build_browser_headers,
+    random_analytics_cookies,
     random_fingerprint,
 )
 from .pool import (
@@ -74,6 +75,7 @@ __all__ = [
     "patch",
     "post",
     "put",
+    "random_analytics_cookies",
     "random_fingerprint",
     "reload_profiles",
     "request",
