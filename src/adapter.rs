@@ -35,6 +35,7 @@ use crate::{
 pub struct UnderlyingClient {
     pub client: Client,
     pub default_orig_headers: OrigHeaderMap,
+    pub cookie_jar: Option<Arc<Jar>>,
 }
 
 #[derive(Debug, Clone)]
@@ -64,11 +65,13 @@ fn preset_default_orig_headers(profile_hint: &str, headers: &HeaderMap) -> OrigH
         "sec-ch-ua",
         "sec-ch-ua-mobile",
         "sec-ch-ua-platform",
+        "upgrade-insecure-requests",
         "user-agent",
-        "sec-fetch-dest",
-        "sec-fetch-mode",
-        "sec-fetch-site",
         "accept",
+        "sec-fetch-site",
+        "sec-fetch-mode",
+        "sec-fetch-user",
+        "sec-fetch-dest",
         "accept-encoding",
         "accept-language",
         "priority",
@@ -84,15 +87,17 @@ fn preset_default_orig_headers(profile_hint: &str, headers: &HeaderMap) -> OrigH
         "priority",
     ];
     const FIREFOX_ORDER: &[&str] = &[
-        "te",
         "user-agent",
         "accept",
-        "accept-encoding",
         "accept-language",
+        "accept-encoding",
+        "upgrade-insecure-requests",
         "sec-fetch-dest",
         "sec-fetch-mode",
         "sec-fetch-site",
+        "sec-fetch-user",
         "priority",
+        "te",
     ];
     const SAFARI_18_ORDER: &[&str] = &[
         "sec-fetch-dest",
@@ -214,6 +219,7 @@ pub fn build_client(params: &ClientBuildParams) -> Result<UnderlyingClient> {
     Ok(UnderlyingClient {
         client,
         default_orig_headers,
+        cookie_jar: params.cookie_jar.clone(),
     })
 }
 

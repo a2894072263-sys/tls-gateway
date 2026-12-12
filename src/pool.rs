@@ -69,8 +69,9 @@ impl SessionPool {
     }
 
     pub async fn get_or_create_jar(&self, session_id: &str) -> Arc<Jar> {
+        let sid = session_id.trim();
         self.jars
-            .get_with(session_id.to_string(), async { Arc::new(Jar::default()) })
+            .get_with(sid.to_string(), async { Arc::new(Jar::default()) })
             .await
     }
 
@@ -137,7 +138,8 @@ impl SessionPool {
             (profile_name.to_string(), spec, None)
         };
 
-        if session_id.trim().is_empty() {
+        let sid = session_id.trim();
+        if sid.is_empty() {
             let client = build_client(&ClientBuildParams {
                 profile_name: effective_name.clone(),
                 spec,
@@ -154,7 +156,7 @@ impl SessionPool {
         }
 
         let key = SessionKey {
-            session_id: session_id.to_string(),
+            session_id: sid.to_string(),
             profile: effective_name.clone(),
             custom_fp_hash,
             proxy: proxy.clone(),
@@ -164,10 +166,16 @@ impl SessionPool {
         };
 
         if let Some(existing) = self.cache.get(&key).await {
+            // 同步刷新 jars 的 idle_ttl；若 jars 因 TTL 边界先被驱逐，从 existing.cookie_jar 自动回填自愈，避免新旧 Jar 分家
+            if self.jars.get(sid).await.is_none() {
+                if let Some(jar) = &existing.cookie_jar {
+                    self.jars.insert(sid.to_string(), jar.clone()).await;
+                }
+            }
             return Ok((effective_name, existing));
         }
 
-        let jar = self.get_or_create_jar(session_id).await;
+        let jar = self.get_or_create_jar(sid).await;
         let client = Arc::new(build_client(&ClientBuildParams {
             profile_name: effective_name.clone(),
             spec,
@@ -201,11 +209,12 @@ impl SessionPool {
     }
 
     pub async fn invalidate_session(&self, session_id: &str) {
-        let target = session_id.to_string();
+        let sid = session_id.trim();
+        let target = sid.to_string();
         let _ = self
             .cache
             .invalidate_entries_if(move |k, _| k.session_id == target);
-        self.jars.invalidate(session_id).await;
+        self.jars.invalidate(sid).await;
         self.cache.run_pending_tasks().await;
         self.jars.run_pending_tasks().await;
     }
