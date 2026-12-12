@@ -5,8 +5,9 @@ use std::{
     time::Duration,
 };
 
-use anyhow::{Result, anyhow};
+use anyhow::{Result, anyhow, bail};
 use moka::future::Cache;
+use wreq::{Uri, cookie::Jar};
 
 use crate::{
     adapter::{ClientBuildParams, UnderlyingClient, build_client},
@@ -23,13 +24,12 @@ pub struct SessionKey {
     pub proxy_headers: Vec<[String; 2]>,
     pub verify: bool,
     pub force_http1: bool,
-    pub follow_redirects: bool,
-    pub skip_default_headers: bool,
 }
 
 #[derive(Clone)]
 pub struct SessionPool {
     cache: Cache<SessionKey, Arc<UnderlyingClient>>,
+    jars: Cache<String, Arc<Jar>>,
     registry: ProfileRegistry,
     connect_timeout: Duration,
     pool_max_idle_per_host: usize,
@@ -52,14 +52,62 @@ impl SessionPool {
             .time_to_live(max_ttl)
             .support_invalidation_closures()
             .build();
+        let jars = Cache::builder()
+            .max_capacity(max_sessions)
+            .time_to_idle(idle_ttl)
+            .time_to_live(max_ttl)
+            .build();
 
         Self {
             cache,
+            jars,
             registry,
             connect_timeout,
             pool_max_idle_per_host,
             pool_idle_timeout,
         }
+    }
+
+    pub async fn get_or_create_jar(&self, session_id: &str) -> Arc<Jar> {
+        self.jars
+            .get_with(session_id.to_string(), async { Arc::new(Jar::default()) })
+            .await
+    }
+
+    /// 显式向指定 session_id 的托管 CookieJar 注入初始 Cookie（与服务端 Set-Cookie 自动按域合并去重）。
+    pub async fn set_session_cookies(
+        &self,
+        session_id: &str,
+        url: &str,
+        cookies: &[[String; 2]],
+    ) -> Result<usize> {
+        let sid = session_id.trim();
+        if sid.is_empty() {
+            bail!("session_id cannot be empty");
+        }
+        let uri: Uri = url
+            .parse()
+            .map_err(|e| anyhow!("invalid url for session cookies: {url} ({e})"))?;
+        if uri.scheme().is_none() || uri.host().is_none() {
+            bail!("url must include scheme and host: {url}");
+        }
+
+        let jar = self.get_or_create_jar(sid).await;
+        let mut added = 0usize;
+        for [k, v] in cookies {
+            let key = k.trim();
+            if key.is_empty() {
+                continue;
+            }
+            let raw = if v.contains(';') {
+                format!("{key}={v}")
+            } else {
+                format!("{key}={v}; Path=/")
+            };
+            jar.add(raw, uri.clone());
+            added += 1;
+        }
+        Ok(added)
     }
 
     /// 当 session_id 非空时命中或写入会话缓存（复用 CookieJar、H2 连接池和 TLS Session Ticket）；
@@ -74,8 +122,6 @@ impl SessionPool {
         proxy_headers: Vec<[String; 2]>,
         verify: bool,
         force_http1: bool,
-        follow_redirects: bool,
-        skip_default_headers: bool,
     ) -> Result<(String, Arc<UnderlyingClient>)> {
         let (effective_name, spec, custom_fp_hash) = if let Some(ov) = custom_fp {
             let (label, merged_spec) = self.registry.resolve_custom_override(ov)?;
@@ -99,9 +145,7 @@ impl SessionPool {
                 proxy_headers,
                 verify,
                 force_http1,
-                follow_redirects,
-                skip_default_headers,
-                enable_cookies: false,
+                cookie_jar: None,
                 connect_timeout: self.connect_timeout,
                 pool_max_idle_per_host: 1,
                 pool_idle_timeout: Duration::from_secs(5),
@@ -117,14 +161,13 @@ impl SessionPool {
             proxy_headers: proxy_headers.clone(),
             verify,
             force_http1,
-            follow_redirects,
-            skip_default_headers,
         };
 
         if let Some(existing) = self.cache.get(&key).await {
             return Ok((effective_name, existing));
         }
 
+        let jar = self.get_or_create_jar(session_id).await;
         let client = Arc::new(build_client(&ClientBuildParams {
             profile_name: effective_name.clone(),
             spec,
@@ -132,9 +175,7 @@ impl SessionPool {
             proxy_headers,
             verify,
             force_http1,
-            follow_redirects,
-            skip_default_headers,
-            enable_cookies: true,
+            cookie_jar: Some(jar),
             connect_timeout: self.connect_timeout,
             pool_max_idle_per_host: self.pool_max_idle_per_host,
             pool_idle_timeout: self.pool_idle_timeout,
@@ -153,7 +194,9 @@ impl SessionPool {
         self.cache.run_pending_tasks().await;
         let count = self.cache.entry_count();
         self.cache.invalidate_all();
+        self.jars.invalidate_all();
         self.cache.run_pending_tasks().await;
+        self.jars.run_pending_tasks().await;
         count
     }
 
@@ -162,6 +205,8 @@ impl SessionPool {
         let _ = self
             .cache
             .invalidate_entries_if(move |k, _| k.session_id == target);
+        self.jars.invalidate(session_id).await;
         self.cache.run_pending_tasks().await;
+        self.jars.run_pending_tasks().await;
     }
 }

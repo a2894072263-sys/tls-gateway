@@ -69,7 +69,8 @@ pub struct FetchRequest {
     /// 可选：运行时动态传入的自定义/随机魔改 TLS + HTTP/2 参数（优先于 profile）
     #[serde(default)]
     pub custom_fp: Option<CustomFingerprintOverride>,
-    /// 非空时按 (session_id, profile, proxy, force_http1, follow_redirects) 复用 Client（共享 Cookie/H2/TLS Ticket）
+    /// 非空时按 (session_id, profile, custom_fp, proxy, proxy_headers, verify, force_http1) 复用 Client（共享 CookieJar/H2/TLS Ticket）；
+    /// follow_redirects 与 replace_default_headers 为单次请求级参数，不会拆裂连接池
     #[serde(default)]
     pub session_id: String,
     #[serde(default)]
@@ -170,4 +171,17 @@ pub struct ReloadResponse {
     pub reloaded: bool,
     pub profile_count: usize,
     pub cleared_sessions: u64,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SetSessionCookiesRequest {
+    pub url: String,
+    #[serde(default)]
+    pub cookies: Vec<[String; 2]>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct SetSessionCookiesResponse {
+    pub session_id: String,
+    pub added: usize,
 }

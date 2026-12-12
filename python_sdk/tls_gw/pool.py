@@ -20,6 +20,8 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Literal, Mapping, Optional, Sequence, Union
 from urllib.parse import urlsplit
 
+import httpx
+
 from .client import HeadersInput, Response, Session
 from .custom import (
     DEFAULT_ACCEPT_LANGUAGES,
@@ -473,21 +475,66 @@ class BrowserIdentity:
     last_url: Optional[str] = None
     last_request_at: float = 0.0
     warmed_up: bool = False
+    _warmup_failures: int = field(default=0, repr=False, compare=False)
+    _next_allowed_at: float = field(default=0.0, repr=False, compare=False)
+    _seeded_origins: set[str] = field(default_factory=set, repr=False, compare=False)
+    _jar_seeding_supported: bool = field(default=True, repr=False, compare=False)
     _req_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    _pace_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
+    _cookie_lock: threading.Lock = field(default_factory=threading.Lock, repr=False, compare=False)
     _pool: Optional["IdentityPool"] = field(default=None, repr=False, compare=False)
 
     def _pace(self) -> None:
         assert self._pool is not None
-        now = time.time()
-        wait = 0.0
-        if self.last_request_at > 0 and self._pool.min_interval > 0:
-            rem = self._pool.min_interval - (now - self.last_request_at)
-            if rem > 0:
-                wait = max(wait, rem)
-        if self._pool.jitter is not None:
-            wait += _sample_jitter(self._pool.jitter)
+        min_iv = self._pool.min_interval
+        jitter_cfg = self._pool.jitter
+        if min_iv <= 0 and jitter_cfg is None:
+            return
+        # 在 _pace_lock 内原子抢占未来发送时间槽，消除高并发下多线程共享同一身份时的竞态
+        with self._pace_lock:
+            now = time.monotonic()
+            jitter_wait = _sample_jitter(jitter_cfg) if jitter_cfg is not None else 0.0
+            if self._next_allowed_at <= 0.0:
+                slot = now + jitter_wait
+            else:
+                slot = max(now, self._next_allowed_at) + jitter_wait
+            self._next_allowed_at = slot + min_iv
+            wait = slot - now
         if wait > 0:
             time.sleep(wait)
+
+    def _ensure_cookies_seeded(self, target_url: str) -> bool:
+        """将 base_cookies 一次性注入 Rust 侧托管 Jar，避免与服务端 Set-Cookie 产生重复/冲突 Cookie 头。"""
+        assert self._pool is not None
+        if not self.base_cookies:
+            return True
+        origin = _origin_of(target_url) or target_url
+        if origin in self._seeded_origins:
+            return True
+        if not self._jar_seeding_supported:
+            return False
+        with self._cookie_lock:
+            if origin in self._seeded_origins:
+                return True
+            if not self._jar_seeding_supported:
+                return False
+            try:
+                self._pool.session.set_session_cookies(
+                    target_url,
+                    self.base_cookies,
+                    session_id=self.session_id,
+                )
+                self._seeded_origins.add(origin)
+                return True
+            except httpx.HTTPStatusError as exc:
+                if exc.response.status_code in (404, 405):
+                    # 兼容旧版未实现 /cookies 端点的网关二进制，自动回退手动 Cookie 头模式
+                    self._jar_seeding_supported = False
+                _LOGGER.debug("tls_gw cookie seeding HTTP error (%s): %s", self.session_id, exc)
+                return False
+            except Exception as exc:
+                _LOGGER.debug("tls_gw cookie seeding failed (%s): %s", self.session_id, exc)
+                return False
 
     def _ensure_warmed_up(self, target_url: str, verify: Optional[bool], timeout: Optional[float]) -> None:
         assert self._pool is not None
@@ -497,13 +544,13 @@ class BrowserIdentity:
         with self._req_lock:
             if self.warmed_up:
                 return
-            self.warmed_up = True
+            seeded = self._ensure_cookies_seeded(warmup_url)
             req_headers = build_browser_headers(
                 self.profile,
                 mode="navigate",
                 accept_language=self.accept_language,
             )
-            eff_cookies = _merge_cookies(self.base_cookies, None)
+            eff_cookies = None if seeded else _merge_cookies(self.base_cookies, None)
             try:
                 resp = self._pool.session.request(
                     "GET",
@@ -520,10 +567,37 @@ class BrowserIdentity:
                     timeout=self._pool.timeout if timeout is None else timeout,
                     allow_redirects=True,
                 )
-                self.last_url = resp.url or warmup_url
-                self.last_request_at = time.time()
+                if resp.status_code < 500:
+                    self.warmed_up = True
+                    self._warmup_failures = 0
+                    self.last_url = resp.url or warmup_url
+                    self.last_request_at = time.time()
+                    if self._pool.min_interval > 0:
+                        with self._pace_lock:
+                            self._next_allowed_at = max(
+                                self._next_allowed_at,
+                                time.monotonic() + self._pool.min_interval,
+                            )
+                else:
+                    self._warmup_failures += 1
+                    _LOGGER.debug(
+                        "tls_gw IdentityPool warmup got HTTP %d (%s, attempt=%d)",
+                        resp.status_code,
+                        self.session_id,
+                        self._warmup_failures,
+                    )
+                    if self._warmup_failures >= 3:
+                        self.warmed_up = True
             except Exception as exc:
-                _LOGGER.debug("tls_gw IdentityPool warmup failed (%s): %s", self.session_id, exc)
+                self._warmup_failures += 1
+                _LOGGER.debug(
+                    "tls_gw IdentityPool warmup failed (%s, attempt=%d): %s",
+                    self.session_id,
+                    self._warmup_failures,
+                    exc,
+                )
+                if self._warmup_failures >= 3:
+                    self.warmed_up = True
 
     def request(
         self,
@@ -546,6 +620,7 @@ class BrowserIdentity:
     ) -> Response:
         assert self._pool is not None, "BrowserIdentity is not bound to an IdentityPool"
         self._ensure_warmed_up(url, verify=verify, timeout=timeout)
+        seeded = self._ensure_cookies_seeded(url)
         self._pace()
 
         eff_referer = referer
@@ -576,7 +651,7 @@ class BrowserIdentity:
             replace_defaults = True
 
         self.request_count += 1
-        eff_cookies = _merge_cookies(self.base_cookies, cookies)
+        eff_cookies = cookies if seeded else _merge_cookies(self.base_cookies, cookies)
         resp = self._pool.session.request(
             method,
             url,

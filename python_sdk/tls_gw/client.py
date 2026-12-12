@@ -534,6 +534,25 @@ class Session:
         r.raise_for_status()
         return r.json()
 
+    def set_session_cookies(
+        self,
+        url: str,
+        cookies: HeadersInput,
+        *,
+        session_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        sid = (self.session_id if session_id is None else session_id).strip()
+        if not sid:
+            raise ValueError("session_id cannot be empty when setting session cookies")
+        raw_items = cookies.items() if isinstance(cookies, Mapping) else cookies
+        pairs = [[str(k), str(v)] for k, v in raw_items]
+        r = self._client.post(
+            f"{self.gateway_url}/v1/sessions/{sid}/cookies",
+            json={"url": url, "cookies": pairs},
+        )
+        r.raise_for_status()
+        return r.json()
+
     def request(
         self,
         method: str,
@@ -769,6 +788,25 @@ class AsyncSession:
     async def clear_session(self, session_id: Optional[str] = None) -> dict[str, Any]:
         sid = self.session_id if session_id is None else session_id
         r = await self._client.delete(f"{self.gateway_url}/v1/sessions/{sid}")
+        r.raise_for_status()
+        return r.json()
+
+    async def set_session_cookies(
+        self,
+        url: str,
+        cookies: HeadersInput,
+        *,
+        session_id: Optional[str] = None,
+    ) -> dict[str, Any]:
+        sid = (self.session_id if session_id is None else session_id).strip()
+        if not sid:
+            raise ValueError("session_id cannot be empty when setting session cookies")
+        raw_items = cookies.items() if isinstance(cookies, Mapping) else cookies
+        pairs = [[str(k), str(v)] for k, v in raw_items]
+        r = await self._client.post(
+            f"{self.gateway_url}/v1/sessions/{sid}/cookies",
+            json={"url": url, "cookies": pairs},
+        )
         r.raise_for_status()
         return r.json()
 

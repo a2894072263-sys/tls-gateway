@@ -16,6 +16,7 @@ use crate::{
     profiles::ProfileRegistry,
     protocol::{
         ErrorResponse, FetchRequest, HealthResponse, ProfileListResponse, ReloadResponse,
+        SetSessionCookiesRequest, SetSessionCookiesResponse,
     },
 };
 
@@ -33,6 +34,10 @@ pub fn build_router(state: AppState) -> Router {
         .route("/v1/profiles", get(list_profiles))
         .route("/v1/profiles/reload", post(reload_profiles))
         .route("/v1/sessions/{session_id}", delete(delete_session))
+        .route(
+            "/v1/sessions/{session_id}/cookies",
+            post(set_session_cookies),
+        )
         .route("/v1/fetch", post(handle_fetch))
         .with_state(state)
 }
@@ -105,6 +110,32 @@ async fn delete_session(
     }
 }
 
+async fn set_session_cookies(
+    State(state): State<AppState>,
+    Path(session_id): Path<String>,
+    Json(req): Json<SetSessionCookiesRequest>,
+) -> Response {
+    match state
+        .pool
+        .set_session_cookies(&session_id, &req.url, &req.cookies)
+        .await
+    {
+        Ok(added) => (
+            StatusCode::OK,
+            Json(SetSessionCookiesResponse { session_id, added }),
+        )
+            .into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(ErrorResponse {
+                error: format!("{e:#}"),
+                code: "INVALID_COOKIES",
+            }),
+        )
+            .into_response(),
+    }
+}
+
 async fn handle_fetch(
     State(state): State<AppState>,
     Json(req): Json<FetchRequest>,
@@ -135,8 +166,6 @@ async fn handle_fetch(
             req.proxy_headers.clone(),
             req.verify,
             req.force_http1,
-            req.follow_redirects,
-            req.replace_default_headers,
         )
         .await
     {

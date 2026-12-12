@@ -1,5 +1,6 @@
 use std::{
     str::FromStr,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -8,6 +9,7 @@ use base64::{Engine as _, engine::general_purpose::STANDARD as B64};
 use bytes::Bytes;
 use wreq::{
     Client, Emulation, Group, IntoEmulation, Method, Proxy, Version,
+    cookie::Jar,
     header::{HeaderMap, HeaderName, HeaderValue, OrigHeaderMap},
     http2::{
         Http2Options, PseudoId, PseudoOrder, SettingId, SettingsOrder, StreamDependency, StreamId,
@@ -43,39 +45,151 @@ pub struct ClientBuildParams {
     pub proxy_headers: Vec<[String; 2]>,
     pub verify: bool,
     pub force_http1: bool,
-    pub follow_redirects: bool,
-    pub skip_default_headers: bool,
-    pub enable_cookies: bool,
+    pub cookie_jar: Option<Arc<Jar>>,
     pub connect_timeout: Duration,
     pub pool_max_idle_per_host: usize,
     pub pool_idle_timeout: Duration,
 }
 
-pub fn build_client(params: &ClientBuildParams) -> Result<UnderlyingClient> {
-    let emulation = compile_emulation(
-        &params.profile_name,
-        &params.spec,
-        params.skip_default_headers,
-    )?;
-    let mut default_orig_headers = emulation.orig_headers.clone();
-    if default_orig_headers.is_empty() && !emulation.headers.is_empty() {
-        for name in emulation.headers.keys() {
-            default_orig_headers.insert(name.clone());
+/// 按各真实浏览器内核的确定性 Header 顺序生成 OrigHeaderMap，避免遍历 HeaderMap 哈希桶导致 JA4H 乱序。
+fn preset_default_orig_headers(profile_hint: &str, headers: &HeaderMap) -> OrigHeaderMap {
+    let hint = profile_hint.to_ascii_lowercase();
+    let ua = headers
+        .get("user-agent")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+
+    const CHROME_ORDER: &[&str] = &[
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "sec-ch-ua-platform",
+        "user-agent",
+        "sec-fetch-dest",
+        "sec-fetch-mode",
+        "sec-fetch-site",
+        "accept",
+        "accept-encoding",
+        "accept-language",
+        "priority",
+    ];
+    const OPERA_ORDER: &[&str] = &[
+        "sec-ch-ua",
+        "sec-ch-ua-mobile",
+        "sec-ch-ua-platform",
+        "user-agent",
+        "accept",
+        "accept-encoding",
+        "accept-language",
+        "priority",
+    ];
+    const FIREFOX_ORDER: &[&str] = &[
+        "te",
+        "user-agent",
+        "accept",
+        "accept-encoding",
+        "accept-language",
+        "sec-fetch-dest",
+        "sec-fetch-mode",
+        "sec-fetch-site",
+        "priority",
+    ];
+    const SAFARI_18_ORDER: &[&str] = &[
+        "sec-fetch-dest",
+        "user-agent",
+        "accept",
+        "sec-fetch-site",
+        "sec-fetch-mode",
+        "accept-language",
+        "priority",
+        "accept-encoding",
+    ];
+    const SAFARI_16_17_ORDER: &[&str] = &[
+        "accept",
+        "sec-fetch-site",
+        "accept-encoding",
+        "sec-fetch-mode",
+        "user-agent",
+        "accept-language",
+        "sec-fetch-dest",
+    ];
+    const SAFARI_15_ORDER: &[&str] = &[
+        "user-agent",
+        "accept",
+        "accept-language",
+        "accept-encoding",
+    ];
+    const OKHTTP_ORDER: &[&str] = &[
+        "accept",
+        "accept-language",
+        "user-agent",
+        "accept-encoding",
+    ];
+
+    let template: &[&str] = if hint.contains("firefox")
+        || headers.contains_key("te")
+        || ua.contains("firefox/")
+    {
+        FIREFOX_ORDER
+    } else if hint.contains("okhttp") || ua.contains("okhttp/") {
+        OKHTTP_ORDER
+    } else if hint.contains("opera") || ua.contains("opr/") {
+        OPERA_ORDER
+    } else if hint.contains("safari")
+        || (!headers.contains_key("sec-ch-ua")
+            && ua.contains("safari/")
+            && !ua.contains("chrome/")
+            && !ua.contains("crios/"))
+    {
+        if headers.contains_key("priority") {
+            SAFARI_18_ORDER
+        } else if headers.contains_key("sec-fetch-site") {
+            SAFARI_16_17_ORDER
+        } else {
+            SAFARI_15_ORDER
+        }
+    } else {
+        CHROME_ORDER
+    };
+
+    let mut orig = OrigHeaderMap::with_capacity(headers.len());
+    for &name in template {
+        if headers.contains_key(name) {
+            orig.insert(name);
         }
     }
+
+    // 兜底：若有模板未覆盖的键，按字典序稳定追加，绝不依赖哈希表桶序
+    let mut extras: Vec<&str> = headers
+        .keys()
+        .map(HeaderName::as_str)
+        .filter(|k| !template.contains(k))
+        .collect();
+    extras.sort_unstable();
+    extras.dedup();
+    for name in extras {
+        orig.insert(name.to_string());
+    }
+
+    orig
+}
+
+pub fn build_client(params: &ClientBuildParams) -> Result<UnderlyingClient> {
+    let emulation = compile_emulation(&params.profile_name, &params.spec)?;
+    let default_orig_headers = emulation.orig_headers.clone();
 
     let mut builder = Client::builder()
         .emulation(emulation)
         .tls_cert_verification(params.verify)
-        .cookie_store(params.enable_cookies)
+        .redirect(redirect::Policy::none())
         .connect_timeout(params.connect_timeout)
         .pool_max_idle_per_host(params.pool_max_idle_per_host)
         .pool_idle_timeout(params.pool_idle_timeout);
 
-    if params.follow_redirects {
-        builder = builder.redirect(redirect::Policy::limited(10));
+    if let Some(jar) = &params.cookie_jar {
+        builder = builder.cookie_provider(jar.clone());
     } else {
-        builder = builder.redirect(redirect::Policy::none());
+        builder = builder.cookie_store(false);
     }
 
     if params.force_http1 {
@@ -103,17 +217,12 @@ pub fn build_client(params: &ClientBuildParams) -> Result<UnderlyingClient> {
     })
 }
 
-pub fn compile_emulation(
-    profile_name: &str,
-    spec: &ProfileSpec,
-    skip_default_headers: bool,
-) -> Result<Emulation> {
+pub fn compile_emulation(profile_name: &str, spec: &ProfileSpec) -> Result<Emulation> {
     match spec {
         ProfileSpec::WeightedRandom => {
             let mut emul = PresetEmulation::weighted_random().into_emulation();
-            if skip_default_headers {
-                emul.headers.clear();
-                emul.orig_headers = OrigHeaderMap::new();
+            if emul.orig_headers.is_empty() && !emul.headers.is_empty() {
+                emul.orig_headers = preset_default_orig_headers(profile_name, &emul.headers);
             }
             Ok(emul)
         }
@@ -136,9 +245,13 @@ pub fn compile_emulation(
                 .profile(profile)
                 .platform(platform)
                 .http2(*enable_http2)
-                .headers(*enable_default_headers && !skip_default_headers)
+                .headers(*enable_default_headers)
                 .build();
-            Ok(preset.into_emulation())
+            let mut emul = preset.into_emulation();
+            if emul.orig_headers.is_empty() && !emul.headers.is_empty() {
+                emul.orig_headers = preset_default_orig_headers(preset_profile, &emul.headers);
+            }
+            Ok(emul)
         }
         ProfileSpec::Custom {
             tls,
@@ -152,11 +265,9 @@ pub fn compile_emulation(
                 builder = builder.http2_options(build_custom_http2(h2_spec)?);
             }
 
-            if !skip_default_headers {
-                if let Some(hdr_spec) = headers {
-                    let (hmap, orig) = parse_ordered_headers(&hdr_spec.default_headers)?;
-                    builder = builder.headers(hmap).orig_headers(orig);
-                }
+            if let Some(hdr_spec) = headers {
+                let (hmap, orig) = parse_ordered_headers(&hdr_spec.default_headers)?;
+                builder = builder.headers(hmap).orig_headers(orig);
             }
 
             Ok(builder.build(Group::new(profile_name.to_string())))
@@ -322,31 +433,39 @@ pub async fn execute_fetch(
     let mut rb = client
         .client
         .request(method, &req.url)
-        .timeout(Duration::from_millis(req.timeout_ms.max(500)));
+        .timeout(Duration::from_millis(req.timeout_ms.max(500)))
+        .redirect(if req.follow_redirects {
+            redirect::Policy::limited(10)
+        } else {
+            redirect::Policy::none()
+        });
 
     if req.force_http1 {
         rb = rb.version(Version::HTTP_11);
     }
 
-    if !req.headers.is_empty() {
-        if req.replace_default_headers {
+    if req.replace_default_headers {
+        rb = rb.default_headers(false);
+        if !req.headers.is_empty() {
             let (hmap, orig) = parse_ordered_headers(&req.headers)?;
             rb = rb.headers(hmap).orig_headers(orig);
         } else {
-            let mut merged_orig = client.default_orig_headers.clone();
-            for [k, v] in &req.headers {
-                let name = HeaderName::from_bytes(k.as_bytes())
-                    .with_context(|| format!("invalid header name: {k}"))?;
-                let val = HeaderValue::from_str(v)
-                    .with_context(|| format!("invalid header value for {k}"))?;
-                rb = rb.header(name.clone(), val);
-                if !merged_orig.iter().any(|(existing, _)| existing == &name) {
-                    merged_orig.insert(k.clone());
-                }
+            rb = rb.orig_headers(OrigHeaderMap::new());
+        }
+    } else if !req.headers.is_empty() {
+        let mut merged_orig = client.default_orig_headers.clone();
+        for [k, v] in &req.headers {
+            let name = HeaderName::from_bytes(k.as_bytes())
+                .with_context(|| format!("invalid header name: {k}"))?;
+            let val = HeaderValue::from_str(v)
+                .with_context(|| format!("invalid header value for {k}"))?;
+            rb = rb.header(name.clone(), val);
+            if !merged_orig.iter().any(|(existing, _)| existing == &name) {
+                merged_orig.insert(k.clone());
             }
-            if !merged_orig.is_empty() {
-                rb = rb.orig_headers(merged_orig);
-            }
+        }
+        if !merged_orig.is_empty() {
+            rb = rb.orig_headers(merged_orig);
         }
     }
 
