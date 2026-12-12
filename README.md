@@ -229,12 +229,25 @@ with tls_gw.AdaptivePool(
     )
     print(pool.health_snapshot())
 
-# 2) 虚拟用户会话池：复用 Rust 侧 CookieJar / H2 连接 / TLS 1.3 PSK，满额或过期自动清理轮换
-with tls_gw.IdentityPool(size=16, max_requests_per_identity=50, ttl_secs=300) as ipool:
+# 2) 虚拟用户会话池（v0.3.0 推荐）：复用 CookieJar / H2 / TLS 1.3 PSK + OS/TTL 对齐 + 自动预热/Referer 链 + 熔断自愈
+with tls_gw.IdentityPool(
+    size=16,
+    os_filter="unix",  # 仅用 TTL=64 的 macOS/iOS/Android/Linux 预设，对齐 Linux 代理机内核 TCP 栈
+    warmup_url="https://example.com/",  # 新身份出生自动预热首页建连并拿 Cookie
+    auto_referer=True,  # 自动沿用前序页面 URL 作为 Referer / Origin
+    jitter=(0.1, 0.5),  # 可选：对数正态拟人节拍抖动
+    min_interval=0.2,  # 可选：单身份最小请求间隔（总并发靠 size 并行撑起）
+    http1_fallback=True,  # H2 全轮拦截自动切 H1 轨道回退
+    max_requests_per_identity=50,
+    ttl_secs=300,
+) as ipool:
+    # 一站式高可用抓取（自动复用会话，命中拦截自动淘汰受损身份 + 冷却 Profile + 换新身份重试）
+    r = ipool.get("https://example.com/detail", header_mode="navigate", attempts=3)
+    # 也可手动取出同一虚拟身份完成连续多步操作（页面 -> XHR API 共享 session 与 Referer）
     user = ipool.acquire()
-    user.get("https://example.com/", header_mode="navigate")
-    r = user.get("https://example.com/detail", header_mode="navigate", referer="https://example.com/")
-    if r.status_code == 403:
+    user.get("https://example.com/item/1", header_mode="navigate")
+    r_api = user.post("https://api.example.com/graphql", header_mode="cors", json={"query": "{ ok }"})
+    if r_api.status_code == 403:
         user.retire()  # 主动淘汰受损身份并销毁远端 session
 
 # 3) 单独生成与指定 Profile 严格配套的 JA4H 有序浏览器头

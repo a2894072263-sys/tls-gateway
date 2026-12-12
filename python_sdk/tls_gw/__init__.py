@@ -40,7 +40,9 @@ from .pool import (
     AdaptivePool,
     BrowserIdentity,
     IdentityPool,
+    OsFilter,
     default_is_blocked,
+    profiles_for,
 )
 from .profiles import Profile, ProfileInput, ProfileLiteral
 
@@ -59,6 +61,7 @@ __all__ = [
     "GatewayProcess",
     "HeaderMode",
     "IdentityPool",
+    "OsFilter",
     "Profile",
     "ProfileInput",
     "ProfileLiteral",
@@ -74,6 +77,7 @@ __all__ = [
     "options",
     "patch",
     "post",
+    "profiles_for",
     "put",
     "random_analytics_cookies",
     "random_fingerprint",
